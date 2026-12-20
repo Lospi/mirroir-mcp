@@ -86,7 +86,7 @@ final class MeasureAndResetAppPolicyTests: XCTestCase {
     }
 
     func testMeasureLaunchNeedsTheLaunchPermission() {
-        let server = makeServer(policy: policy(allow: ["measure"]))
+        let server = makeServer(policy: policy(allow: ["measure", "describe_screen"]))
         let result = call(server, "measure", measure("launch:Weather"))
         XCTAssertTrue(result.isError, result.text)
         XCTAssertTrue(result.text.contains("launch_app"), result.text)
@@ -94,7 +94,7 @@ final class MeasureAndResetAppPolicyTests: XCTestCase {
     }
 
     func testMeasureTapNeedsTheTapPermission() {
-        let server = makeServer(policy: policy(allow: ["measure"]))
+        let server = makeServer(policy: policy(allow: ["measure", "describe_screen"]))
         let result = call(server, "measure", measure("tap:Search"))
         XCTAssertTrue(result.isError, result.text)
         XCTAssertTrue(result.text.contains("tap"), result.text)
@@ -102,7 +102,7 @@ final class MeasureAndResetAppPolicyTests: XCTestCase {
     }
 
     func testMeasurePressKeyNeedsThePressKeyPermission() {
-        let server = makeServer(policy: policy(allow: ["measure"]))
+        let server = makeServer(policy: policy(allow: ["measure", "describe_screen"]))
         let result = call(server, "measure", measure("press_key:return"))
         XCTAssertTrue(result.isError, result.text)
         XCTAssertTrue(result.text.contains("press_key"), result.text)
@@ -125,7 +125,7 @@ final class MeasureAndResetAppPolicyTests: XCTestCase {
     }
 
     func testMeasureStillRunsAnAllowedAction() {
-        let server = makeServer(policy: policy(allow: ["measure", "tap"], blockedApps: ["Wallet"]))
+        let server = makeServer(policy: policy(allow: ["measure", "tap", "describe_screen"], blockedApps: ["Wallet"]))
         let result = call(server, "measure", measure("tap:Search"))
         XCTAssertFalse(result.isError, result.text)
         XCTAssertTrue(result.text.hasPrefix("measure: "), result.text)

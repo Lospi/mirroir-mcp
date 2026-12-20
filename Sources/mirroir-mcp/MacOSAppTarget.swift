@@ -60,7 +60,7 @@ enum MacOSAppTarget {
         let capture = ScreenCapture(bridge: bridge)
         let describers = TargetAssembly.describers(
             bridge: bridge, capture: capture,
-            isMobile: profile.coordinateSystem == .mobile
+            isMobile: profile.coordinateSystem == .mobile, launchPolicy: launchPolicy
         )
         // A macOS app reports its own text exactly, so both describers gain
         // it. One decorator when they are the same describer.

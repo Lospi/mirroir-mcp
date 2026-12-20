@@ -76,7 +76,8 @@ final class GetSkillEnvironmentTests: XCTestCase {
 final class CalibrateComponentPathTests: XCTestCase {
 
     private func calibrate(_ path: String, over transport: MCPTransport) -> String {
-        let server = MCPServer(policy: PermissionPolicy(skipPermissions: false, config: nil), transport: transport)
+        let config = PermissionConfig(allow: ["calibrate_component"])
+        let server = MCPServer(policy: PermissionPolicy(skipPermissions: false, config: config), transport: transport)
         let registry = makeTestRegistry(bridge: StubBridge(), input: StubInput(), describer: StubDescriber())
         MirroirMCP.registerComponentTools(server: server, registry: registry)
         let request = JSONRPCRequest(

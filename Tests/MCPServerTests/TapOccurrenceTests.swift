@@ -130,7 +130,7 @@ final class TapOccurrenceTests: XCTestCase {
                        TapPoint(text: "Q Rechercher", tapX: 205, tapY: 745, confidence: 0.99)],
             screenshotBase64: "")
         let policy = PermissionPolicy(skipPermissions: false,
-                                      config: PermissionConfig(allow: ["tap"], blockedApps: ["Réglages"]))
+                                      config: PermissionConfig(allow: ["tap", "describe_screen"], blockedApps: ["Réglages"]))
         let server = MCPServer(policy: policy, transport: .stdio)
         let registry = makeTestRegistry(bridge: StubBridge(), input: input, describer: describer)
         MirroirMCP.registerTapTools(server: server, registry: registry, policy: policy)

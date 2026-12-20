@@ -72,16 +72,16 @@ extension MCPServer {
     /// `MissingRequiredClientCapabilityError` for it; a legacy client has no
     /// such error, so it gets the tool's own message as a failed result.
     func missingCapabilityResponse(
-        _ request: JSONRPCRequest, toolResult: MCPToolResult, required: JSONValue, modern: Bool
+        _ request: JSONRPCRequest, content: [MCPContent], required: JSONValue, modern: Bool
     ) -> JSONRPCResponse {
         guard modern else {
             let result: JSONValue = .object([
-                "content": .array(toolResult.content.map { $0.toJSON() }),
+                "content": .array(content.map { $0.toJSON() }),
                 "isError": .bool(true),
             ])
             return JSONRPCResponse(id: request.id, result: result, error: nil)
         }
-        let message = toolResult.content.compactMap { content -> String? in
+        let message = content.compactMap { content -> String? in
             if case .text(let text) = content { return text }
             return nil
         }.joined(separator: "\n")

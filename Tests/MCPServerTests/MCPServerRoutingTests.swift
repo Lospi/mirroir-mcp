@@ -196,16 +196,103 @@ final class MCPServerRoutingTests: XCTestCase {
             return XCTFail("Expected tools array")
         }
 
-        // Only screenshot should be visible (readonly); tap is mutating and not permitted
+        // Both private reads and inputs require grants.
         let toolNames = tools.compactMap { value -> String? in
             guard case .object(let obj) = value else { return nil }
             return obj["name"]?.asString()
         }
-        XCTAssertTrue(toolNames.contains("screenshot"))
+        XCTAssertFalse(toolNames.contains("screenshot"))
         XCTAssertFalse(toolNames.contains("tap"))
     }
 
     // MARK: - tools/call
+
+    func testRedactionWithholdsPixelsAndCommonSecrets() {
+        let privacy = MCPToolPrivacy(policy: PermissionPolicy(skipPermissions: true, config: nil), redactsText: true)
+        let content = privacy.filter([
+            .text("Code 123 456 user@example.org senha: hello"), .image("pixels", mimeType: "image/png"),
+        ])
+        guard case .text(let value) = content.first else { return XCTFail("Missing text") }
+        for secret in ["123", "456", "example.org", "hello"] {
+            XCTAssertFalse(value.contains(secret))
+        }
+        guard case .text("[image withheld]") = content.last else { return XCTFail("Leaked image") }
+    }
+
+    func testDiagnosticImageRequiresTheScreenshotGrant() {
+        for allowsScreenshot in [false, true] {
+            let config = PermissionConfig(allow: allowsScreenshot
+                ? ["calibrate_component", "screenshot"] : ["calibrate_component"])
+            let server = MCPServer(policy: PermissionPolicy(skipPermissions: false, config: config), transport: .stdio)
+            server.registerTool(MCPToolDefinition(
+                name: "calibrate_component", description: "Diagnosis", inputSchema: [:],
+                handler: { _ in .image("pixels") }))
+            let request = makeRequest(method: "tools/call", params: .object(["name": .string("calibrate_component")]))
+            let expected: MCPContent = allowsScreenshot ? .image("pixels", mimeType: "image/png") : .text("[image withheld]")
+            XCTAssertEqual(server.handleRequest(request)?.result?.member("content"), .array([expected.toJSON()]))
+        }
+    }
+
+    func testForwardedResultsRespectClientFacingPrivacy() {
+        let result: [String: JSONValue] = [
+            "content": .array([
+                MCPContent.text("Screen now: user@example.org").toJSON(),
+                MCPContent.image("pixels", mimeType: "image/png").toJSON(),
+            ]),
+            "structuredContent": .object(["data": .string("pixels")]),
+            "isError": .bool(false),
+        ]
+        let inputOnly = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: ["tap"]))
+        let privacy = MCPToolPrivacy(policy: inputOnly, redactsText: true)
+        let filtered = privacy.filteredRemoteResult(result, tool: "calibrate_component")
+        XCTAssertEqual(filtered["content"], .array([
+            MCPContent.text("Screen now: [redacted]").toJSON(), MCPContent.text("[image withheld]").toJSON(),
+        ]))
+        XCTAssertNil(filtered["structuredContent"])
+        XCTAssertEqual(privacy.filteredRemoteResult(result, tool: "tap")["content"],
+                       .array([MCPContent.text("The remote tap completed.").toJSON()]))
+    }
+
+    func testScreenReportingActionsNeedTheSeparateScreenReadGrant() {
+        let calls: [(String, [String: JSONValue])] = [
+            ("run_steps", ["steps": .array([.string("tap: @15,20")])]),
+            ("generate_skill", ["action": .string("capture")]),
+            ("measure", ["until": .string("Home")]),
+            ("tap", ["text": .string("Home")]),
+            ("swipe", ["expect_change": .bool(true)]),
+            ("press_key", ["expect": .string("Home")]),
+        ]
+        let policy = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: calls.map { $0.0 }))
+        let server = MCPServer(policy: policy, transport: .stdio)
+        for (tool, args) in calls {
+            server.registerTool(MCPToolDefinition(name: tool, description: tool, inputSchema: [:], handler: { _ in
+                XCTFail("\(tool) should be refused before it runs")
+                return .text("screen data")
+            }))
+            let request = makeRequest(method: "tools/call", params: .object(["name": .string(tool), "arguments": .object(args)]))
+            let result = server.handleRequest(request)?.result
+            XCTAssertEqual(result?.member("isError"), .bool(true), tool)
+            guard case .array(let reply)? = result?.member("content"),
+                  let message = reply.first?.member("text")?.asString() else { return XCTFail("Missing refusal") }
+            XCTAssertTrue(message.contains("'describe_screen'"), message)
+        }
+    }
+
+    func testTextGrantForcesImageOmission() {
+        let policy = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: ["describe_screen"]))
+        let server = MCPServer(policy: policy, transport: .stdio)
+        server.registerTool(MCPToolDefinition(
+            name: "describe_screen", description: "OCR", inputSchema: ["type": .string("object")],
+            handler: { args in
+                XCTAssertEqual(args["omit_screenshot"], .bool(true))
+                return .text("ok")
+            }))
+        let response = server.handleRequest(makeRequest(method: "tools/call", params: .object([
+            "name": .string("describe_screen"), "arguments": .object(["omit_screenshot": .bool(false)]),
+        ])))
+        guard case .object(let result) = response?.result else { return XCTFail("Missing result") }
+        XCTAssertNotEqual(result["isError"], .bool(true))
+    }
 
     func testToolsCallMissingToolName() {
         let server = makeServer()

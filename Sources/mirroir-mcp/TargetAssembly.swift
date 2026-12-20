@@ -178,17 +178,20 @@ enum TargetAssembly {
     /// is local Vision OCR + YOLO: the vision path has a known Y-coordinate
     /// bias that places bottom-of-screen elements too high. `vision` answers
     /// `describe_screen` through the AI vision model of the configured agent;
-    /// the `ocr` describer stays local either way.
+    /// the `ocr` describer stays local either way. A server can allow this
+    /// external vision request only when it allows screen pixels to leave.
     static func describers(
         bridge: any WindowBridging,
         capture: any ScreenCapturing,
-        isMobile: Bool
+        isMobile: Bool,
+        launchPolicy: PermissionPolicy?
     ) -> TargetDescribers {
         let ocr = ScreenDescriber(
             bridge: bridge, capture: capture,
             textRecognizer: textRecognizer(), isMobile: isMobile
         )
-        let useVision = ScreenDescriberMode.configured() == .vision
+        let allowsPixels = launchPolicy.map { !MCPToolPrivacy(policy: $0).withholdsImages } ?? true
+        let useVision = allowsPixels && ScreenDescriberMode.configured() == .vision
 
         if useVision {
             let agentName = EnvConfig.agent.isEmpty ? "embacle" : EnvConfig.agent

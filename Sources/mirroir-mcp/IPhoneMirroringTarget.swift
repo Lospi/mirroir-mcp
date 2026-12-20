@@ -110,7 +110,7 @@ enum IPhoneMirroringTarget {
         let capture = ScreenCapture(bridge: bridge)
         let describers = TargetAssembly.describers(
             bridge: bridge, capture: capture,
-            isMobile: profile.coordinateSystem == .mobile
+            isMobile: profile.coordinateSystem == .mobile, launchPolicy: launchPolicy
         )
         return TargetContext(
             name: name,

@@ -129,6 +129,12 @@ public struct PermissionPolicy: Sendable {
     /// Tools that are always visible and allowed (observation-only, no side effects).
     public static let readonlyTools: Set<String> = ToolTraits.tools { $0.readOnly }
 
+    /// Observation does not imply consent to disclose private content.
+    public static let privateReads: Set<String> = [
+        "screenshot", "describe_screen", "start_recording", "listen", "notifications",
+        "classify_screen", "calibrate_component", "get_notes",
+    ]
+
     /// Tools that mutate iPhone state and require explicit permission.
     public static let mutatingTools: Set<String> = ToolTraits.tools { !$0.readOnly }
 
@@ -199,7 +205,7 @@ public struct PermissionPolicy: Sendable {
     /// 1. If skipPermissions is true, all tools are allowed.
     /// 2. If the tool is in the deny list, it is denied (deny overrides allow),
     ///    read-only tools included: an owner can switch off a tool that only reads.
-    /// 3. Readonly tools are otherwise always allowed.
+    /// 3. Only non-sensitive reads are allowed without a grant.
     /// 4. If the tool is in the allow list, it is allowed.
     /// 5. If an allow list exists but the tool is not in it, it is denied.
     /// 6. If no config or no allow list, mutating tools are denied (fail-closed).
@@ -218,7 +224,7 @@ public struct PermissionPolicy: Sendable {
                 + AgentInstruction.userDecides)
         }
 
-        if Self.readonlyTools.contains(where: { $0.lowercased() == name }) {
+        if Self.readonlyTools.contains(name), !Self.privateReads.contains(name) {
             return .allowed
         }
 
