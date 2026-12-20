@@ -197,9 +197,9 @@ final class AgentNotesTests: XCTestCase {
 
     // MARK: - Permissions and the repeated-sequence advice
 
-    func testReadingIsAlwaysAllowedAndWritingNeedsPermission() {
+    func testReadingAndWritingNotesRequirePermission() {
         let closed = PermissionPolicy(skipPermissions: false, config: nil)
-        XCTAssertTrue(closed.isToolVisible("get_notes"))
+        XCTAssertFalse(closed.isToolVisible("get_notes"))
         XCTAssertFalse(closed.isToolVisible("save_note"))
         XCTAssertEqual(PermissionPolicy.annotations(for: "get_notes")["readOnlyHint"], .bool(true))
         XCTAssertEqual(PermissionPolicy.annotations(for: "save_note")["destructiveHint"], .bool(false))

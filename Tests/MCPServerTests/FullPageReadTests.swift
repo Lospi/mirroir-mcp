@@ -181,14 +181,17 @@ final class FullPageReadTests: XCTestCase {
 
     func testAScrollingReadNeedsTheSwipePermission() {
         describer.describeResult = screen("Row 1")
-        let readOnly = PermissionPolicy(skipPermissions: false, config: nil)
+        let swipeOnly = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: ["swipe"]))
+        XCTAssertTrue(describeScreen(["scroll": .bool(true)], policy: swipeOnly).isError)
+        let readOnly = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: ["describe_screen"]))
         let refused = describeScreen(["scroll": .bool(true)], policy: readOnly)
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("'swipe'"), refused.text)
         XCTAssertTrue(input.swipeCalls.isEmpty)
         XCTAssertFalse(describeScreen(["omit_screenshot": .bool(true)], policy: readOnly).isError,
-                       "a read that does not scroll needs no permission")
-        let allowed = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: ["swipe"]))
+                       "a static read requires only the screen grant")
+        let allowed = PermissionPolicy(skipPermissions: false,
+                                       config: PermissionConfig(allow: ["describe_screen", "swipe"]))
         describer.describeResults = [screen("Row 1"), screen("Row 1")]
         XCTAssertFalse(describeScreen(["scroll": .bool(true), "omit_screenshot": .bool(true)],
                                       policy: allowed).isError)
