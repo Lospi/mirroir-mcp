@@ -190,6 +190,15 @@ final class InlineStepRunnerTests: XCTestCase {
         XCTAssertEqual(result.text, "Tapped at (198, 56)\n\nScreen now: Games")
     }
 
+    func testAPointTapWithAnInputOnlyGrantDoesNotReadOrReportTheScreen() {
+        let policy = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: ["tap"]))
+        let result = call(makeServer(policy: policy), "tap", ["x": .number(198), "y": .number(56)])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(result.text, "Tapped at (198, 56)")
+        XCTAssertEqual(input.tapCalls.map(\.x), [198])
+        XCTAssertEqual(describer.describeCallCount, 0)
+    }
+
     // MARK: - Blocked apps (carnet#78)
 
     /// A tap on a blocked app's Home Screen icon is refused before any input,
@@ -270,7 +279,7 @@ final class InlineStepRunnerTests: XCTestCase {
 
     func testADeniedStepRefusesTheWholeList() {
         let policy = PermissionPolicy(skipPermissions: false,
-                                      config: PermissionConfig(allow: ["run_steps", "tap"]))
+                                      config: PermissionConfig(allow: ["run_steps", "tap", "describe_screen"]))
         let result = call(makeServer(policy: policy), "run_steps",
                           steps(["tap: Search", "type: calculator"]))
         XCTAssertTrue(result.isError)

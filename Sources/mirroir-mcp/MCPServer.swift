@@ -401,65 +401,40 @@ final class MCPServer: Sendable {
             )
         }
 
-        var arguments = request.params?.getArguments() ?? [:]
-        if toolName == "describe_screen", policy.checkTool("screenshot") != .allowed {
-            arguments["omit_screenshot"] = .bool(true)
-        }
+        let privacy = MCPToolPrivacy(policy: policy)
+        let arguments = privacy.arguments(for: toolName, from: request.params?.getArguments() ?? [:])
         // A read that scrolls sends swipes: it passes the checks a swipe passes.
         // A call that does another tool's work is checked as that tool, as each
         // of them when it does several.
         let checkedTools = MirroringShortcutKeys.checkedTools(
             ScrollingRead.checkedTool(toolName, arguments: arguments), arguments: arguments)
         let checkedTool = checkedTools[0]
-        let decisions = ([toolName] + checkedTools).map { policy.checkTool($0) }
+        let observations = MCPToolPrivacy.requiresScreenText(toolName, arguments: arguments) ? ["describe_screen"] : []
+        let decisions = ([toolName] + checkedTools + observations).map { policy.checkTool($0) }
         DebugLog.log("permission", "checkTool(\(checkedTools))=\(decisions)")
         if let reason = decisions.lazy.compactMap({ decision -> String? in
             if case .denied(let reason) = decision { return reason }
             return nil
         }).first {
-            let content: JSONValue = .array([
-                MCPContent.text(reason).toJSON()
-            ])
-            let result = completeResult([
-                "content": content,
-                "isError": .bool(true),
-            ], modern: modern)
-            return JSONRPCResponse(id: request.id, result: result, error: nil)
+            return toolCallFailure(reason, id: request.id, modern: modern)
         }
 
         // The owner's pause covers every phone this server drives, a remote one included.
         if let refusal = OwnerPause.refusal(
             tool: checkedTool, arguments: arguments, state: OwnerPause.current()) {
             DebugLog.log("permission", "owner pause refused \(toolName)")
-            let result = completeResult([
-                "content": .array([MCPContent.text(refusal).toJSON()]),
-                "isError": .bool(true),
-            ], modern: modern)
-            return JSONRPCResponse(id: request.id, result: result, error: nil)
+            return toolCallFailure(refusal, id: request.id, modern: modern)
         }
         // A call aimed at another Mac's serve goes there once this Mac's policy allowed it.
         // That server reads its own screen for its own driving check.
         if let route = remoteRoute.withLock({ $0 }), let remote = route(toolName, arguments) {
-            DebugLog.log("remote", "\(toolName) -> \(remote.name) at \(remote.url.absoluteString)")
-            let fields: [String: JSONValue]
-            // A cancel from the client ends the forwarded request too.
-            let transport = URLSessionRemoteTransport(isCancelled: { call.isCancelled })
-            switch remote.call(tool: toolName, arguments: arguments, transport: transport) {
-            case .success(let result):
-                fields = result
-            case .failure(let error):
-                fields = ["content": .array([MCPContent.text(error.message).toJSON()]), "isError": .bool(true)]
-            }
+            let fields = privacy.forward(to: remote, tool: toolName, arguments: arguments, call: call)
             return JSONRPCResponse(id: request.id, result: completeResult(fields, modern: modern), error: nil)
         }
         let reader = screenReader.withLock { $0 }
         if let refusal = DrivingGuard.refusal(tool: checkedTool, policy: policy, read: { reader?(arguments) }) {
             DebugLog.log("permission", "driving refused \(toolName)")
-            let result = completeResult([
-                "content": .array([MCPContent.text(refusal).toJSON()]),
-                "isError": .bool(true),
-            ], modern: modern)
-            return JSONRPCResponse(id: request.id, result: result, error: nil)
+            return toolCallFailure(refusal, id: request.id, modern: modern)
         }
         let context = MCPToolCallContext(
             inputResponses: Self.inputResponses(in: request),
@@ -469,7 +444,8 @@ final class MCPServer: Sendable {
         let toolResult = DisplayAwake.shared.during("mirroir-mcp \(toolName)") { tool.handler(arguments, context) }
 
         if let required = toolResult.missingClientCapabilities {
-            return missingCapabilityResponse(request, toolResult: toolResult, required: required, modern: modern)
+            return missingCapabilityResponse(
+                request, content: privacy.filter(toolResult.content), required: required, modern: modern)
         }
         if !toolResult.inputRequests.isEmpty || toolResult.requestState != nil {
             return inputRequiredResponse(request, toolResult: toolResult, modern: modern)
@@ -486,10 +462,7 @@ final class MCPServer: Sendable {
            let warning = InputGrantCheck.warning(grants()) {
             replyContent.append(.text(warning))
         }
-        if ProcessInfo.processInfo.environment["MIRROIR_REDACT_OUTPUT"] == "1" {
-            replyContent = replyContent.map(Self.redacted)
-        }
-        let content: JSONValue = .array(replyContent.map { $0.toJSON() })
+        let content: JSONValue = .array(privacy.filter(replyContent).map { $0.toJSON() })
         let result = completeResult([
             "content": content,
             "isError": .bool(toolResult.isError),
@@ -497,10 +470,11 @@ final class MCPServer: Sendable {
         return JSONRPCResponse(id: request.id, result: result, error: nil)
     }
 
-    /// Remove pixels entirely. Text matching is best effort because OCR may split a secret.
-    static func redacted(_ content: MCPContent) -> MCPContent {
-        guard case .text(let text) = content else { return .text("[image withheld]") }
-        let pattern = #"(?i)[^\s@]+@[^\s@]+|(?:\d[ -]?){4,}|(?:password|passcode|senha|token|otp)\s*[:=]\s*\S+"#
-        return .text(text.replacingOccurrences(of: pattern, with: "[redacted]", options: .regularExpression))
+    private func toolCallFailure(_ reason: String, id: RequestID?, modern: Bool) -> JSONRPCResponse {
+        let result = completeResult([
+            "content": .array([MCPContent.text(reason).toJSON()]),
+            "isError": .bool(true),
+        ], modern: modern)
+        return JSONRPCResponse(id: id, result: result, error: nil)
     }
 }
