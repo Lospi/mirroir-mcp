@@ -486,6 +486,9 @@ final class MCPServer: Sendable {
            let warning = InputGrantCheck.warning(grants()) {
             replyContent.append(.text(warning))
         }
+        if ProcessInfo.processInfo.environment["MIRROIR_REDACT_OUTPUT"] == "1" {
+            replyContent = replyContent.map(Self.redacted)
+        }
         let content: JSONValue = .array(replyContent.map { $0.toJSON() })
         let result = completeResult([
             "content": content,
@@ -494,4 +497,10 @@ final class MCPServer: Sendable {
         return JSONRPCResponse(id: request.id, result: result, error: nil)
     }
 
+    /// Remove pixels entirely. Text matching is best effort because OCR may split a secret.
+    static func redacted(_ content: MCPContent) -> MCPContent {
+        guard case .text(let text) = content else { return .text("[image withheld]") }
+        let pattern = #"(?i)[^\s@]+@[^\s@]+|(?:\d[ -]?){4,}|(?:password|passcode|senha|token|otp)\s*[:=]\s*\S+"#
+        return .text(text.replacingOccurrences(of: pattern, with: "[redacted]", options: .regularExpression))
+    }
 }

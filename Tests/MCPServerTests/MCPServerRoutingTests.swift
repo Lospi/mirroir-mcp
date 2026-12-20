@@ -207,6 +207,16 @@ final class MCPServerRoutingTests: XCTestCase {
 
     // MARK: - tools/call
 
+    func testRedactionWithholdsPixelsAndCommonSecrets() {
+        let text = MCPServer.redacted(.text("Code 123 456 user@example.org senha: hello"))
+        guard case .text(let value) = text else { return XCTFail("Missing text") }
+        for secret in ["123", "456", "example.org", "hello"] {
+            XCTAssertFalse(value.contains(secret))
+        }
+        let image = MCPServer.redacted(.image("pixels", mimeType: "image/png"))
+        guard case .text("[image withheld]") = image else { return XCTFail("Leaked image") }
+    }
+
     func testTextGrantForcesImageOmission() {
         let policy = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: ["describe_screen"]))
         let server = MCPServer(policy: policy, transport: .stdio)

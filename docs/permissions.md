@@ -92,3 +92,7 @@ npx -y mirroir-mcp --yolo   # alias
 Both flags expose all tools regardless of config. Do not use in production.
 
 [`mirroir-mcp serve`](cli.md#serve) refuses both flags: over HTTP, a tool is opened only by listing it in `~/.mirroir-mcp/permissions.json`.
+
+## Optional output filtering
+
+Set `MIRROIR_REDACT_OUTPUT=1` before starting local stdio. Ordinary local tool replies withhold all images and mask likely email addresses, runs of four or more digits, and some labelled credentials. This may mask useful coordinates. OCR errors, split fields, names and messages can still disclose private data. This filter does not cover remote forwarding, logs, saved recordings or intermediate requests. Keep sensitive tools denied when confidentiality matters.
