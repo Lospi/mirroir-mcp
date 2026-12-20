@@ -329,8 +329,9 @@ public struct PermissionPolicy: Sendable {
                 return nil
             }
         }
+        var global: PermissionConfig?
         do {
-            let global = try read(owner)
+            global = try read(owner)
             guard owner != project, let local = try read(project) else { return global }
             var result = global ?? PermissionConfig()
             var denied = (result.deny ?? []) + (local.deny ?? [])
@@ -365,7 +366,12 @@ public struct PermissionPolicy: Sendable {
             return result
         } catch {
             fputs("Invalid permissions file. Refusing all MCP tools.\n", stderr)
-            return PermissionConfig(deny: Array(readonlyTools.union(mutatingTools)))
+            // Live driving and replay checks read these fields independently of startup grants.
+            var closed = global ?? PermissionConfig()
+            closed.deny = Array(readonlyTools.union(mutatingTools))
+            closed.driving = DrivingRules(on: true, allowedApps: [])
+            closed.confirmElements = (closed.confirmElements ?? []) + ["/.*/"]
+            return closed
         }
     }
 

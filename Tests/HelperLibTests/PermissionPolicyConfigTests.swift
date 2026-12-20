@@ -263,11 +263,14 @@ struct OwnerPolicyTests {
         #expect(!allowed("shake"))
         let merged = PermissionPolicy.loadConfig(owner: root.path, project: project.path)
         #expect(merged?.confirmElements == ["Buy"])
-        try Data(#"{"driving":{"on":true,"allowedApps":["Maps","Music"]}}"#.utf8).write(to: owner)
+        try Data(#"{"confirmElements":["Buy"],"driving":{"on":true,"allowedApps":["Maps","Music"]}}"#.utf8).write(to: owner)
         try Data(#"{"driving":{"on":true,"allowedApps":["Maps","Mail"]}}"#.utf8).write(to: local)
         let restrictive = PermissionPolicy.loadConfig(owner: root.path, project: project.path)
         #expect(restrictive?.driving?.allowedApps == ["Maps"])
         try Data("invalid".utf8).write(to: local)
         #expect(!allowed("status"))
+        let invalid = PermissionPolicy.loadConfig(owner: root.path, project: project.path)
+        #expect(invalid?.driving == DrivingRules(on: true, allowedApps: []))
+        #expect(invalid?.confirmElements?.contains("Buy") == true)
     }
 }
