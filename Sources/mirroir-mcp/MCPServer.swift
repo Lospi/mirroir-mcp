@@ -401,14 +401,17 @@ final class MCPServer: Sendable {
             )
         }
 
-        let arguments = request.params?.getArguments() ?? [:]
+        var arguments = request.params?.getArguments() ?? [:]
+        if toolName == "describe_screen", policy.checkTool("screenshot") != .allowed {
+            arguments["omit_screenshot"] = .bool(true)
+        }
         // A read that scrolls sends swipes: it passes the checks a swipe passes.
         // A call that does another tool's work is checked as that tool, as each
         // of them when it does several.
         let checkedTools = MirroringShortcutKeys.checkedTools(
             ScrollingRead.checkedTool(toolName, arguments: arguments), arguments: arguments)
         let checkedTool = checkedTools[0]
-        let decisions = checkedTools.map { policy.checkTool($0) }
+        let decisions = ([toolName] + checkedTools).map { policy.checkTool($0) }
         DebugLog.log("permission", "checkTool(\(checkedTools))=\(decisions)")
         if let reason = decisions.lazy.compactMap({ decision -> String? in
             if case .denied(let reason) = decision { return reason }

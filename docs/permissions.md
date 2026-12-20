@@ -4,9 +4,11 @@ The server is **fail-closed by default**. Without a config file, only read-only 
 
 | Always allowed | Requires permission |
 |---------------|-------------------|
-| `screenshot`, `describe_screen`, `start_recording`, `stop_recording`, `get_orientation`, `status`, `check_health`, `list_targets`, `list_skills`, `get_skill`, `calibrate_component`, `classify_screen`, `get_notes`, `listen`, `notifications` | `tap`, `swipe`, `drag`, `type_text`, `press_key`, `long_press`, `double_tap`, `touch`, `pinch`, `rotate`, `hold_keys`, `shake`, `launch_app`, `open_url`, `press_home`, `press_app_switcher`, `press_back`, `spotlight`, `scroll_to`, `scroll_to_top`, `read_clipboard`, `reset_app`, `restart_mirroring`, `measure`, `set_network`, `switch_target`, `record_step`, `save_compiled`, `generate_skill`, `run_steps`, `save_note`, `open_notification` |
+| `stop_recording`, `get_orientation`, `status`, `check_health`, `list_targets`, `list_skills`, `get_skill` | `screenshot`, `describe_screen`, `start_recording`, `listen`, `notifications`, `classify_screen`, `calibrate_component`, `get_notes`, `tap`, `swipe`, `drag`, `type_text`, `press_key`, `long_press`, `double_tap`, `touch`, `pinch`, `rotate`, `hold_keys`, `shake`, `launch_app`, `open_url`, `press_home`, `press_app_switcher`, `press_back`, `spotlight`, `scroll_to`, `scroll_to_top`, `read_clipboard`, `reset_app`, `restart_mirroring`, `measure`, `set_network`, `switch_target`, `record_step`, `save_compiled`, `generate_skill`, `run_steps`, `save_note`, `open_notification` |
 
-Mutating tools are hidden from `tools/list` entirely — the MCP client never sees them unless you allow them.
+Grant `describe_screen` alone for OCR without the image. The server forces image omission unless `screenshot` is also granted. Text may still contain secrets. Avoid wildcard grants.
+
+Restricted tools are hidden from `tools/list` entirely — the MCP client never sees them unless you allow them.
 
 A call that does another tool's work is checked as that tool: `describe_screen` or `calibrate_component` with `scroll` needs `swipe`, and Cmd+1, Cmd+2 or Cmd+3, sent by `press_key`, `hold_keys` or a `run_steps` step, needs `press_home`, `press_app_switcher` or `spotlight`.
 

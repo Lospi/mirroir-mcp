@@ -187,16 +187,16 @@ struct PermissionFailClosedTests {
 
     let policy = PermissionPolicy(skipPermissions: false, config: nil)
 
-    @Test("readonly tools are always allowed")
+    @Test("non-sensitive reads are allowed")
     func readonlyAllowed() {
-        for tool in PermissionPolicy.readonlyTools {
+        for tool in PermissionPolicy.readonlyTools.subtracting(PermissionPolicy.privateReads) {
             #expect(policy.checkTool(tool) == .allowed, "\(tool) should be allowed")
         }
     }
 
     @Test("mutating tools are denied by default")
     func mutatingDenied() {
-        for tool in PermissionPolicy.mutatingTools {
+        for tool in PermissionPolicy.mutatingTools.union(PermissionPolicy.privateReads) {
             if case .denied = policy.checkTool(tool) {
                 // expected
             } else {
@@ -207,14 +207,14 @@ struct PermissionFailClosedTests {
 
     @Test("readonly tools are visible")
     func readonlyVisible() {
-        for tool in PermissionPolicy.readonlyTools {
+        for tool in PermissionPolicy.readonlyTools.subtracting(PermissionPolicy.privateReads) {
             #expect(policy.isToolVisible(tool) == true, "\(tool) should be visible")
         }
     }
 
     @Test("mutating tools are not visible")
     func mutatingNotVisible() {
-        for tool in PermissionPolicy.mutatingTools {
+        for tool in PermissionPolicy.mutatingTools.union(PermissionPolicy.privateReads) {
             #expect(policy.isToolVisible(tool) == false, "\(tool) should not be visible")
         }
     }
@@ -270,12 +270,12 @@ struct PermissionAllowTests {
         }
     }
 
-    @Test("readonly tools still allowed even when not in allow list")
+    @Test("private reads require grants alongside inputs")
     func readonlyAlwaysAllowed() {
         let config = PermissionConfig(allow: ["tap"])
         let policy = PermissionPolicy(skipPermissions: false, config: config)
 
-        #expect(policy.checkTool("screenshot") == .allowed)
+        #expect(policy.checkTool("screenshot") != .allowed)
         #expect(policy.checkTool("status") == .allowed)
     }
 
@@ -306,7 +306,7 @@ struct PermissionAllowTests {
         let config = PermissionConfig(allow: ["*"])
         let policy = PermissionPolicy(skipPermissions: false, config: config)
 
-        for tool in PermissionPolicy.mutatingTools {
+        for tool in PermissionPolicy.mutatingTools.union(PermissionPolicy.privateReads) {
             #expect(policy.checkTool(tool) == .allowed, "\(tool) should be allowed with wildcard")
         }
     }
@@ -383,7 +383,7 @@ struct PermissionDenyTests {
 
         #expect(policy.checkTool("screenshot") != .allowed)
         #expect(policy.checkTool("status") != .allowed)
-        #expect(policy.checkTool("describe_screen") == .allowed)
+        #expect(policy.checkTool("describe_screen") != .allowed)
     }
 }
 
