@@ -7,15 +7,23 @@ temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 cat > "$temp/probe" <<'PROBE'
 #!/usr/bin/python3
+import errno
 import os
 import socket
 
+restricted = os.getenv("MIRROIR_LOCAL_ONLY") == "1"
+with socket.socket() as client:
+    # A sandbox denial differs from a refused connection on loopback.
+    result = client.connect_ex(("127.0.0.1", 1))
+    if restricted and result not in (errno.EACCES, errno.EPERM):
+        raise SystemExit("outbound operation was not denied")
 with socket.socket() as listener:
     try:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
     except PermissionError:
-        assert os.getenv("MIRROIR_LOCAL_ONLY") == "1"
+        if not restricted:
+            raise SystemExit("unrestricted baseline failed")
         raise SystemExit(0)
     raise SystemExit(42)
 PROBE
