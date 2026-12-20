@@ -1,0 +1,69 @@
+# ABOUTME: Build an attested macOS archive without publishing to upstream registries.
+# ABOUTME: A protected environment can require Developer ID signing and notarization.
+name: Hardened macOS build
+on:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Require Developer ID signing and Apple notarization
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Lospi/mirroir-mcp'
+    runs-on: macos-26
+    environment: macos-release
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the Swift server
+        run: swift build -c release --product mirroir-mcp
+      - name: Sign and notarize
+        if: inputs.sign
+        env:
+          CERT: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          IDENTITY: ${{ vars.DEVELOPER_ID_IDENTITY }}
+          KEY: ${{ secrets.NOTARY_KEY_BASE64 }}
+          KEY_ID: ${{ vars.NOTARY_KEY_ID }}
+          ISSUER: ${{ vars.NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${CERT:?}" "${PASSWORD:?}" "${IDENTITY:?}" "${KEY:?}" "${KEY_ID:?}" "${ISSUER:?}"
+          [[ "$IDENTITY" == "Developer ID Application: "* ]]
+          temp=$(mktemp -d)
+          chain="$temp/sign.keychain-db"
+          trap 'security delete-keychain "$chain" || true; rm -rf "$temp"' EXIT
+          pass=$(openssl rand -hex 32)
+          security create-keychain -p "$pass" "$chain"
+          security unlock-keychain -p "$pass" "$chain"
+          printf '%s' "$CERT" | base64 -D > "$temp/id.p12"
+          printf '%s' "$KEY" | base64 -D > "$temp/key.p8"
+          security import "$temp/id.p12" -k "$chain" -P "$PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$chain" >/dev/null
+          bin=.build/release/mirroir-mcp
+          codesign --keychain "$chain" --force --timestamp --options runtime --sign "$IDENTITY" "$bin"
+          codesign --verify --strict "$bin"
+          ditto -c -k --keepParent "$bin" "$temp/submit.zip"
+          xcrun notarytool submit "$temp/submit.zip" --key "$temp/key.p8" --key-id "$KEY_ID" \
+            --issuer "$ISSUER" --wait --output-format json | jq -e '.status == "Accepted"'
+      - name: Archive
+        run: tar -czf mirroir-macos.tar.gz -C .build/release mirroir-mcp
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: mirroir-macos.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mirroir-${{ github.sha }}-signed-${{ inputs.sign }}
+          path: mirroir-macos.tar.gz
+          if-no-files-found: error
