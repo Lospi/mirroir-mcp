@@ -196,16 +196,32 @@ final class MCPServerRoutingTests: XCTestCase {
             return XCTFail("Expected tools array")
         }
 
-        // Only screenshot should be visible (readonly); tap is mutating and not permitted
+        // Both private reads and inputs require grants.
         let toolNames = tools.compactMap { value -> String? in
             guard case .object(let obj) = value else { return nil }
             return obj["name"]?.asString()
         }
-        XCTAssertTrue(toolNames.contains("screenshot"))
+        XCTAssertFalse(toolNames.contains("screenshot"))
         XCTAssertFalse(toolNames.contains("tap"))
     }
 
     // MARK: - tools/call
+
+    func testTextGrantForcesImageOmission() {
+        let policy = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: ["describe_screen"]))
+        let server = MCPServer(policy: policy, transport: .stdio)
+        server.registerTool(MCPToolDefinition(
+            name: "describe_screen", description: "OCR", inputSchema: ["type": .string("object")],
+            handler: { args in
+                XCTAssertEqual(args["omit_screenshot"], .bool(true))
+                return .text("ok")
+            }))
+        let response = server.handleRequest(makeRequest(method: "tools/call", params: .object([
+            "name": .string("describe_screen"), "arguments": .object(["omit_screenshot": .bool(false)]),
+        ])))
+        guard case .object(let result) = response?.result else { return XCTFail("Missing result") }
+        XCTAssertNotEqual(result["isError"], .bool(true))
+    }
 
     func testToolsCallMissingToolName() {
         let server = makeServer()

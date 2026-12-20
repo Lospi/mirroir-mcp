@@ -401,8 +401,8 @@ final class MCPHTTPEndpointTests: XCTestCase {
             post(modernBody(method: "tools/list"), headers: modernHeaders(method: "tools/list")))
         XCTAssertEqual(list.status, 200)
         let tools = try XCTUnwrap((try json(list)["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        XCTAssertEqual(Set(tools.compactMap { $0["name"] as? String }), PermissionPolicy.readonlyTools,
-                       "with no permission file, HTTP exposes the read-only tools and nothing else")
+        XCTAssertEqual(Set(tools.compactMap { $0["name"] as? String }), PermissionPolicy.readonlyTools.subtracting(PermissionPolicy.privateReads),
+                       "with no permission file, HTTP exposes non-sensitive reads and nothing else")
 
         let tap = harness.respond(post(
             modernBody(method: "tools/call", extraParams: #""name":"tap","arguments":{"x":1,"y":1},"#),
