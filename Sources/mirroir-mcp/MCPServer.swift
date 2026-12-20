@@ -353,7 +353,7 @@ final class MCPServer: Sendable {
         let toolList: [JSONValue] = tools.withLock { snapshot in
             // Sorted by name, so every call lists the tools in the same order.
             snapshot.values
-                .filter { policy.isToolVisible($0.name) }
+                .filter { policy.isToolVisible($0.name) && SupervisedAccess.visible($0.name) }
                 .sorted { $0.name < $1.name }
                 .map { tool in
                     let title = Self.title(for: tool.name)
@@ -422,6 +422,16 @@ final class MCPServer: Sendable {
                 "isError": .bool(true),
             ], modern: modern)
             return JSONRPCResponse(id: request.id, result: result, error: nil)
+        }
+
+        if let app = SupervisedAccess.app {
+            let remote = remoteRoute.withLock { $0 }
+            guard remote?(toolName, arguments) == nil,
+                  SupervisedAccess.approve(app: app, tool: toolName, arguments: arguments),
+                  !call.isCancelled else {
+                return JSONRPCResponse(id: request.id, result: nil,
+                    error: JSONRPCError(code: -32602, message: "Supervised access refused"))
+            }
         }
 
         // The owner's pause covers every phone this server drives, a remote one included.
