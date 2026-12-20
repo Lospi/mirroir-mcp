@@ -7,6 +7,8 @@ name: "CI: MCP Bundle and Plugin Manifests"
 # published release cannot gain the bundle afterwards.
 on:
   push:
+    branches: [main]
+    tags: ['**']
     paths:
       - '.claude-plugin/**'
       - 'plugins/**'
@@ -22,12 +24,9 @@ on:
       - '.github/workflows/mcpb.yml'
   workflow_dispatch:
 
-# Only the newest commit of a ref is worth building: a push cancels the run
-# still going for the same branch, main included, and a queued run is replaced
-# instead of waiting. Keyed on `head_ref || ref` so a branch push and its pull
-# request share one group. Release tags are never cancelled.
+# Supersede older runs for the same event and ref or PR. Let running tag jobs finish.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:

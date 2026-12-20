@@ -4,16 +4,10 @@ name: Setup Action
 
 on:
   push:
-    # Every branch, not just main: this repo squash-merges locally and opens no
-    # pull requests of its own, so a feature branch has no other way to reach
-    # this lane before it lands. Dependabot is excluded because it pushes its
-    # branch AND opens a PR, so the push run would duplicate the PR run.
-    branches-ignore: ['dependabot/**']
-    # No `paths` here: one paths filter applies to main as well, and main
-    # runs this lane unless a push changed only documentation — the action installs whatever mirroir-run release
-    # is latest, so a new release can break it with no change in this repo. A
-    # feature-branch push runs it only when the action changed — the
-    # `changes` job below. workflow_dispatch forces a full run on any branch.
+    branches: [main]
+    # The changes job skips documentation-only pushes. The action installs
+    # the latest mirroir-run release, which can fail even when the action
+    # code stays the same. Manual dispatch forces a full run.
   pull_request:
     branches: [main]
     # The action's own files, scoped here by the trigger since a pull request
@@ -23,12 +17,9 @@ on:
       - '.github/workflows/setup-action.yml'
   workflow_dispatch:
 
-# Only the newest commit of a ref is worth building: a push cancels the run
-# still going for the same branch, main included, and a queued run is replaced
-# instead of waiting. Keyed on `head_ref || ref` so a branch push and its pull
-# request share one group. Release tags are never cancelled.
+# Supersede older runs for the same event and ref or PR. Let running tag jobs finish.
 concurrency:
-  group: setup-action-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
