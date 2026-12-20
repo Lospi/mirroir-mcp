@@ -22,10 +22,13 @@ jobs:
       attestations: write
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build the Swift server
+        env:
+          MIRROIR_DISABLE_EMBACLE: '1'
+          MIRROIR_DISABLE_RELAY_TUI: '1'
         run: swift build -c release --product mirroir-mcp
       - name: Sign and notarize
         if: inputs.sign
@@ -59,10 +62,10 @@ jobs:
             --issuer "$ISSUER" --wait --output-format json | jq -e '.status == "Accepted"'
       - name: Archive
         run: tar -czf mirroir-macos.tar.gz -C .build/release mirroir-mcp
-      - uses: actions/attest-build-provenance@v3
+      - uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0
         with:
           subject-path: mirroir-macos.tar.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mirroir-${{ github.sha }}-signed-${{ inputs.sign }}
           path: mirroir-macos.tar.gz
