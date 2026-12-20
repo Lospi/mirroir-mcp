@@ -95,15 +95,26 @@ enum IPhoneMirroringTarget {
 
     /// Build a fully-wired TargetContext for iPhone Mirroring.
     static func build(config: TargetConfig?, name: String = "iphone", launchPolicy: PermissionPolicy?) -> TargetContext {
-        let bridge = MirroringBridge(targetName: name, bundleID: config?.bundleID)
+        build(name: name, bundleID: config?.bundleID, launchPolicy: launchPolicy, describerMode: .configured())
+    }
+
+    /// Pin supervised sessions to Apple's Mirroring window and local OCR.
+    static func buildSupervised(launchPolicy: PermissionPolicy?) -> TargetContext {
+        build(name: "iphone", bundleID: realMirroringBundleID, launchPolicy: launchPolicy, describerMode: .ocr)
+    }
+
+    private static func build(
+        name: String, bundleID: String?, launchPolicy: PermissionPolicy?, describerMode: ScreenDescriberMode
+    ) -> TargetContext {
+        let bridge = MirroringBridge(targetName: name, bundleID: bundleID)
         let capture = ScreenCapture(bridge: bridge)
         let describers = TargetAssembly.describers(
             bridge: bridge, capture: capture,
-            isMobile: profile.coordinateSystem == .mobile
+            isMobile: profile.coordinateSystem == .mobile, mode: describerMode
         )
         return TargetContext(
             name: name,
-            bundleID: config?.bundleID,
+            bundleID: bundleID,
             profile: profile,
             bridge: bridge,
             input: PausableInput(wrapping: FocusObservingInput(

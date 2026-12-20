@@ -37,8 +37,8 @@ enum SupervisedAccess {
               let details = String(data: data, encoding: .utf8),
               !details.unicodeScalars.contains(where: { $0.properties.generalCategory == .format })
         else { return nil }
-        return "Verify only \(app) is visible or being opened. Refuse if uncertain.\n"
-            + "Request: \(tool)\nArguments: \(details)"
+        return "In this Mac’s iPhone Mirroring window, verify that only \(app) is visible or being opened. "
+            + "Refuse if uncertain.\nRequest: \(tool)\nArguments: \(details)"
     }
 
     static func approve(app: String, tool: String, arguments: [String: JSONValue]) -> Bool {

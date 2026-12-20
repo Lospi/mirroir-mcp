@@ -13,8 +13,8 @@
  * License for the specific language governing permissions and limitations under
  * the License.
  */
-// ABOUTME: Verify the owner prompt rejects unsupported requests before any UI appears.
-// ABOUTME: The real approval dialog is reserved for manual testing.
+// ABOUTME: Check the supervised target, local OCR, and owner prompt policy.
+// ABOUTME: Tests do not open the macOS approval dialog.
 
 import XCTest
 @testable import mirroir_mcp
@@ -29,5 +29,25 @@ final class SupervisedAccessTests: XCTestCase {
         XCTAssertNil(review("Maps", "describe_screen", ["scroll": .bool(true)]))
         XCTAssertNotNil(review("Maps", "launch_app", ["name": .string("Maps")]))
         XCTAssertNotNil(review("Maps", "screenshot", [:]))
+    }
+
+    func testSupervisedRegistryPinsAppleMirroringAndLocalOCR() throws {
+        let registry = TargetAssembly.registry(launchPolicy: nil, supervised: true) {
+            XCTFail("A supervised session must ignore the configured targets")
+            return nil
+        }
+        XCTAssertEqual(registry.allTargetNames, ["iphone"])
+        let target = try XCTUnwrap(registry.resolve())
+        let bridge = try XCTUnwrap(target.bridge as? MirroringBridge)
+        XCTAssertEqual(bridge.bundleIdentifier, IPhoneMirroringTarget.realMirroringBundleID)
+        let describer = try XCTUnwrap(target.describer as? ScreenDescriber)
+        let ocr = try XCTUnwrap(target.ocrDescriber as? ScreenDescriber)
+        XCTAssertTrue(describer === ocr)
+    }
+
+    func testApprovalPromptIdentifiesTheMirroringWindow() throws {
+        let prompt = try XCTUnwrap(SupervisedAccess.review(app: "Maps", tool: "screenshot", arguments: [:]))
+        XCTAssertTrue(prompt.contains("iPhone Mirroring window"))
+        XCTAssertTrue(prompt.contains("Maps"))
     }
 }

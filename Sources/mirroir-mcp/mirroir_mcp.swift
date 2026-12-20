@@ -141,7 +141,7 @@ struct MirroirMCP {
             DebugLog.persist("startup", "Agent transport: HTTP")
         }
 
-        let registry = TargetAssembly.registry(launchPolicy: policy)
+        let registry = TargetAssembly.registry(launchPolicy: policy, supervised: SupervisedAccess.app != nil)
         let server = MCPServer(policy: policy, transport: transport, extensions: extensions)
 
         // Log active targets
