@@ -1,5 +1,5 @@
 # CI for the Cargo workspace at the repo root and its crates/mirroir-run (the
-# mirroir-run Rust binary). Four per-push lanes:
+# mirroir-run Rust binary). Four regular lanes:
 #   - runner-fast      : fmt + clippy + test + diff-text smoke on linux + macos.
 #   - runner-smoke     : process + http + web + cross_surface end-to-end (no Ollama).
 #   - runner-full-loop : the thirteen-phase acceptance test for the whole loop,
@@ -11,6 +11,8 @@ name: runner
 
 on:
   push:
+    branches: [main]
+    tags: ['**']
     paths:
       - 'crates/**'
       - 'Cargo.toml'
@@ -21,10 +23,6 @@ on:
       - 'rustfmt.toml'
       - '.github/workflows/runner.yml'
       - '.github/actions/setup-playwright/**'
-    # Every branch, not just main: this repo squash-merges locally and opens no
-    # pull requests, so a feature branch has no other way to reach these lanes
-    # before it lands. The paths filter above keeps unrelated pushes out, and the
-    # concurrency group below cancels superseded runs on the same branch.
   pull_request:
     paths:
       - 'crates/**'
@@ -41,12 +39,9 @@ on:
     - cron: '0 3 * * 0'
   workflow_dispatch:
 
-# Only the newest commit of a ref is worth building: a push cancels the run
-# still going for the same branch, main included, and a queued run is replaced
-# instead of waiting. Keyed on `head_ref || ref` so a branch push and its pull
-# request share one group. Release tags are never cancelled.
+# Supersede older runs for the same event and ref or PR. Let running tag jobs finish.
 concurrency:
-  group: runner-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
