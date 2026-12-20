@@ -95,22 +95,22 @@ enum IPhoneMirroringTarget {
 
     /// Build a fully-wired TargetContext for iPhone Mirroring.
     static func build(config: TargetConfig?, name: String = "iphone", launchPolicy: PermissionPolicy?) -> TargetContext {
-        build(name: name, bundleID: config?.bundleID, launchPolicy: launchPolicy, describerMode: .configured())
+        build(name: name, bundleID: config?.bundleID, launchPolicy: launchPolicy, supervised: false)
     }
 
     /// Pin supervised sessions to Apple's Mirroring window and local OCR.
     static func buildSupervised(launchPolicy: PermissionPolicy?) -> TargetContext {
-        build(name: "iphone", bundleID: realMirroringBundleID, launchPolicy: launchPolicy, describerMode: .ocr)
+        build(name: "iphone", bundleID: realMirroringBundleID, launchPolicy: launchPolicy, supervised: true)
     }
 
     private static func build(
-        name: String, bundleID: String?, launchPolicy: PermissionPolicy?, describerMode: ScreenDescriberMode
+        name: String, bundleID: String?, launchPolicy: PermissionPolicy?, supervised: Bool
     ) -> TargetContext {
         let bridge = MirroringBridge(targetName: name, bundleID: bundleID)
         let capture = ScreenCapture(bridge: bridge)
         let describers = TargetAssembly.describers(
             bridge: bridge, capture: capture,
-            isMobile: profile.coordinateSystem == .mobile, mode: describerMode
+            isMobile: profile.coordinateSystem == .mobile
         )
         return TargetContext(
             name: name,
@@ -121,7 +121,7 @@ enum IPhoneMirroringTarget {
                 wrapping: input(bridge: bridge, pasteVerifier: describers.ocr, launchPolicy: launchPolicy),
                 bridge: bridge)),
             capture: capture,
-            describer: describers.describer,
+            describer: supervised ? describers.ocr : describers.describer,
             ocrDescriber: describers.ocr,
             recorder: ScreenRecorder(bridge: bridge),
             backtracker: OCRChevronBacktracker(),

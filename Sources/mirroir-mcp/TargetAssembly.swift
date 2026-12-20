@@ -182,14 +182,15 @@ enum TargetAssembly {
     static func describers(
         bridge: any WindowBridging,
         capture: any ScreenCapturing,
-        isMobile: Bool,
-        mode: ScreenDescriberMode = .configured()
+        isMobile: Bool
     ) -> TargetDescribers {
         let ocr = ScreenDescriber(
             bridge: bridge, capture: capture,
             textRecognizer: textRecognizer(), isMobile: isMobile
         )
-        if mode == .vision {
+        let useVision = ScreenDescriberMode.configured() == .vision
+
+        if useVision {
             let agentName = EnvConfig.agent.isEmpty ? "embacle" : EnvConfig.agent
             if let agentConfig = AIAgentRegistry.resolve(name: agentName) {
                 DebugLog.persist("startup", "Screen describer: vision (agent=\(agentName))")
