@@ -244,7 +244,7 @@ public struct PermissionPolicy: Sendable {
     /// Check a tool against global rules AND the per-app overrides (if any).
     /// Precedence, after the global `checkTool` decision is computed:
     ///   1. Per-app `deny` always wins (denies even a globally-allowed tool).
-    ///   2. Per-app `allow` can open a tool that was globally denied.
+    ///   2. Per-app `allow` cannot override an explicit denial.
     /// Readonly tools and `--dangerously-skip-permissions` behave exactly as in
     /// `checkTool` — per-app rules only affect mutating tools.
     public func checkTool(_ toolName: String, forApp appName: String) -> PermissionDecision {
@@ -331,7 +331,7 @@ public struct PermissionPolicy: Sendable {
         }
         do {
             let global = try read(owner)
-            guard let local = try read(project) else { return global }
+            guard owner != project, let local = try read(project) else { return global }
             var result = global ?? PermissionConfig()
             var denied = (result.deny ?? []) + (local.deny ?? [])
             if let allow = local.allow?.map({ $0.lowercased() }), !allow.contains("*") {
@@ -340,6 +340,28 @@ public struct PermissionPolicy: Sendable {
             result.deny = denied
             result.blockedApps = (result.blockedApps ?? []) + (local.blockedApps ?? [])
             result.skipElements = (result.skipElements ?? []) + (local.skipElements ?? [])
+            result.confirmElements = (result.confirmElements ?? []) + (local.confirmElements ?? [])
+            var rules = result.perApp ?? [:]
+            for (app, restrictions) in local.perApp ?? [:] {
+                guard let denied = restrictions.deny, !denied.isEmpty else { continue }
+                let keys = rules.keys.filter { $0.lowercased() == app.lowercased() }
+                for key in keys.isEmpty ? [app] : Array(keys) {
+                    var rule = rules[key] ?? AppToolRules()
+                    rule.deny = (rule.deny ?? []) + denied
+                    rules[key] = rule
+                }
+            }
+            result.perApp = rules
+            if let driving = local.driving, driving.on {
+                if let ownerRules = result.driving, ownerRules.on {
+                    let allowed = (ownerRules.allowedApps ?? []).filter {
+                        AppNameKey.contains(driving.allowedApps ?? [], $0)
+                    }
+                    result.driving = DrivingRules(on: true, allowedApps: allowed)
+                } else {
+                    result.driving = driving
+                }
+            }
             return result
         } catch {
             fputs("Invalid permissions file. Refusing all MCP tools.\n", stderr)
