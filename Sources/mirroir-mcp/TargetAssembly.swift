@@ -55,11 +55,18 @@ enum SettingChoice {
 /// Builds the target registry and each target's recognizers and describers.
 enum TargetAssembly {
 
-    /// Build a TargetRegistry from targets.json or fall back to a single iPhone
-    /// target. `launchPolicy` is what `launch_app` checks the app it opens
-    /// against; nil for the CLI's own replays, which apply no policy.
-    static func registry(launchPolicy: PermissionPolicy?) -> TargetRegistry {
-        if let file = TargetConfigLoader.load(), !file.targets.isEmpty {
+    /// Build the target registry. A supervised server always drives Apple's iPhone
+    /// Mirroring window with local OCR, whatever targets or providers are configured.
+    /// `launchPolicy` is the policy for the app `launch_app` opens, or nil for CLI replays.
+    static func registry(
+        launchPolicy: PermissionPolicy?, supervised: Bool = false,
+        loadConfig: () -> TargetsFile? = TargetConfigLoader.load
+    ) -> TargetRegistry {
+        if supervised {
+            let target = IPhoneMirroringTarget.buildSupervised(launchPolicy: launchPolicy)
+            return TargetRegistry(targets: [target.name: target], defaultName: target.name)
+        }
+        if let file = loadConfig(), !file.targets.isEmpty {
             return multiTargetRegistry(configs: file.targets,
                                             defaultName: file.defaultTarget, launchPolicy: launchPolicy)
         }

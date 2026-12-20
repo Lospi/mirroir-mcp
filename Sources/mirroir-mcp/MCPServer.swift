@@ -90,37 +90,6 @@ final class MCPServer: Sendable {
         screenReader.withLock { $0 = reader }
     }
 
-    /// Revisions that negotiate statelessly, carrying the protocol version in
-    /// each request's `_meta`. Only these are meaningful in
-    /// `_meta.io.modelcontextprotocol/protocolVersion`: naming an
-    /// `initialize`-era revision there asks for a negotiation that revision has
-    /// no concept of.
-    static let modernProtocolVersions = ["2026-07-28"]
-
-    /// Every revision this server serves, most recent first. `server/discover`
-    /// advertises the whole list — a client reads the legacy entries to decide
-    /// whether falling back to the `initialize` handshake is available.
-    static var supportedProtocolVersions: [String] {
-        modernProtocolVersions + legacyProtocolVersions
-    }
-
-    /// Reserved `_meta` keys of the modern (`2026-07-28`) revision. The first
-    /// three ride on every client request; `serverInfo` is the canonical place
-    /// for server identity on a result.
-    enum MetaKey {
-        static let protocolVersion = "io.modelcontextprotocol/protocolVersion"
-        static let clientInfo = "io.modelcontextprotocol/clientInfo"
-        static let clientCapabilities = "io.modelcontextprotocol/clientCapabilities"
-        static let serverInfo = "io.modelcontextprotocol/serverInfo"
-    }
-
-    /// Server identity, which the spec says to report on every modern result.
-    /// `Implementation` requires both `name` and `version`.
-    static let serverInfo: JSONValue = .object([
-        "name": .string("mirroir-mcp"),
-        "version": .string(MirroirVersion.current),
-    ])
-
     /// How long a client may cache a `server/discover` response (1 hour).
     private static let discoverTtlMs = 3_600_000
 
@@ -128,20 +97,6 @@ final class MCPServer: Sendable {
     /// design: the visible tool set is derived from the permission policy on
     /// disk, so an edited `permissions.json` must take effect promptly.
     private static let toolsListTtlMs = 60_000
-
-    /// Tools a client with tool search should load before the model asks. Claude
-    /// Code defers MCP tools and the model loads only those it already expects
-    /// to use; measured on the iPhone, it never loaded run_steps by itself.
-    static let alwaysLoadedTools: Set<String> = ["run_steps"]
-
-    /// A tool's display name: its words capitalized, `describe_screen` as
-    /// "Describe Screen". Derived from the name, so the two never disagree.
-    static func title(for name: String) -> String {
-        name.split(separator: "_").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
-    }
-
-    /// The `_meta` key Claude Code (2.1.285 and later) reads on a tools/list entry.
-    static let alwaysLoadKey = "anthropic/alwaysLoad"
 
     /// Serve one request. `call` carries a tool call's cancellation and
     /// progress from the transport that received it.
@@ -353,7 +308,7 @@ final class MCPServer: Sendable {
         let toolList: [JSONValue] = tools.withLock { snapshot in
             // Sorted by name, so every call lists the tools in the same order.
             snapshot.values
-                .filter { policy.isToolVisible($0.name) }
+                .filter { policy.isToolVisible($0.name) && SupervisedAccess.visible($0.name) }
                 .sorted { $0.name < $1.name }
                 .map { tool in
                     let title = Self.title(for: tool.name)
@@ -422,6 +377,16 @@ final class MCPServer: Sendable {
                 "isError": .bool(true),
             ], modern: modern)
             return JSONRPCResponse(id: request.id, result: result, error: nil)
+        }
+
+        if let app = SupervisedAccess.app {
+            let remote = remoteRoute.withLock { $0 }
+            guard remote?(toolName, arguments) == nil,
+                  SupervisedAccess.approve(app: app, tool: toolName, arguments: arguments),
+                  !call.isCancelled else {
+                return JSONRPCResponse(id: request.id, result: nil,
+                    error: JSONRPCError(code: -32602, message: "Supervised access refused"))
+            }
         }
 
         // The owner's pause covers every phone this server drives, a remote one included.
