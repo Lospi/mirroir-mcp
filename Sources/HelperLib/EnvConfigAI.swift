@@ -113,7 +113,8 @@ extension EnvConfig {
     /// "vision" uses an AI vision model (via configured agent) to describe screens
     /// instead of local OCR + YOLO. Requires a configured agent (e.g. embacle).
     public static var screenDescriberMode: String {
-        readString("screenDescriberMode", envVar: "MIRROIR_SCREEN_DESCRIBER_MODE",
+        if ProcessInfo.processInfo.environment["MIRROIR_LOCAL_ONLY"] == "1" { return "ocr" }
+        return readString("screenDescriberMode", envVar: "MIRROIR_SCREEN_DESCRIBER_MODE",
                    default: "ocr")
     }
 
