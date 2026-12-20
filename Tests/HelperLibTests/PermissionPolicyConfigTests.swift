@@ -237,3 +237,40 @@ struct PerAppToolRulesTests {
         #expect(Set(denied) == Set(["type_text", "open_url"]))
     }
 }
+
+@Suite("Owner policy")
+struct OwnerPolicyTests {
+    @Test func restrictProjectGrants() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let project = root.appendingPathComponent("repo")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func allowed(_ name: String) -> Bool {
+            let config = PermissionPolicy.loadConfig(owner: root.path, project: project.path)
+            return PermissionPolicy(skipPermissions: false, config: config).checkTool(name, forApp: "A") == .allowed
+        }
+        let local = project.appendingPathComponent("permissions.json")
+        try Data(#"{"allow":["*"],"deny":["tap"]}"#.utf8).write(to: local)
+        #expect(!allowed("swipe"))
+        let owner = root.appendingPathComponent("permissions.json")
+        try Data(#"{"allow":["*"],"deny":["shake"],"perApp":{"A":{"allow":["shake"]}}}"#.utf8).write(to: owner)
+        #expect(!allowed("shake"))
+        #expect(!allowed("tap"))
+        #expect(allowed("swipe"))
+        try Data(#"{"confirmElements":["Buy"],"perApp":{"a":{"deny":["swipe"],"allow":["shake"]}}}"#.utf8)
+            .write(to: local)
+        #expect(!allowed("swipe"))
+        #expect(!allowed("shake"))
+        let merged = PermissionPolicy.loadConfig(owner: root.path, project: project.path)
+        #expect(merged?.confirmElements == ["Buy"])
+        try Data(#"{"confirmElements":["Buy"],"driving":{"on":true,"allowedApps":["Maps","Music"]}}"#.utf8).write(to: owner)
+        try Data(#"{"driving":{"on":true,"allowedApps":["Maps","Mail"]}}"#.utf8).write(to: local)
+        let restrictive = PermissionPolicy.loadConfig(owner: root.path, project: project.path)
+        #expect(restrictive?.driving?.allowedApps == ["Maps"])
+        try Data("invalid".utf8).write(to: local)
+        #expect(!allowed("status"))
+        let invalid = PermissionPolicy.loadConfig(owner: root.path, project: project.path)
+        #expect(invalid?.driving == DrivingRules(on: true, allowedApps: []))
+        #expect(invalid?.confirmElements?.contains("Buy") == true)
+    }
+}
