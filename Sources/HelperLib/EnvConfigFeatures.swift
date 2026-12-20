@@ -308,7 +308,7 @@ extension EnvConfig {
     /// When true, status, check_health and doctor ask the npm registry, at most
     /// once a day, whether a newer mirroir-mcp is published, and say so.
     public static var updateCheck: Bool {
-        readBool("updateCheck", default: true)
+        ProcessInfo.processInfo.environment["MIRROIR_LOCAL_ONLY"] != "1" && readBool("updateCheck", default: true)
     }
 
     // MARK: - YOLO Element Detection
