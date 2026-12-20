@@ -12,7 +12,7 @@ A call that does another tool's work is checked as that tool: `describe_screen` 
 
 ## Config File
 
-Create `~/.mirroir-mcp/permissions.json` (or `<cwd>/.mirroir-mcp/permissions.json` for project-local overrides):
+Create `~/.mirroir-mcp/permissions.json` for grants. A project file can only add denials, narrow mutating tools, or append blocked apps and skipped elements. Invalid files deny all registered tools. Explicit denials override app grants:
 
 ```json
 {

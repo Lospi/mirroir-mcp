@@ -58,7 +58,7 @@ public struct DrivingRules: Codable, Sendable, Equatable {
 }
 
 /// JSON-decodable permission configuration loaded from ~/.mirroir-mcp/permissions.json.
-/// The loader checks project-local (<cwd>/.mirroir-mcp/) first, then global (~/.mirroir-mcp/).
+/// Project files can only add restrictions.
 public struct PermissionConfig: Codable, Sendable {
     /// Whitelist of mutating tools to allow (case-insensitive).
     public var allow: [String]?
@@ -261,6 +261,7 @@ public struct PermissionPolicy: Sendable {
         }
 
         if case .denied = baseline,
+           config?.deny?.contains(where: { $0.lowercased() == name }) != true,
            let allowList = rules.allow,
            allowList.contains(where: { $0.lowercased() == name }) {
             return .allowed
@@ -314,28 +315,35 @@ public struct PermissionPolicy: Sendable {
         return false
     }
 
-    /// Load permission config, checking project-local directory first then global.
-    /// Returns nil if no file exists or is malformed (fail-closed defaults).
+    /// Only the owner file grants capabilities. Project rules can further restrict them.
     public static func loadConfig() -> PermissionConfig? {
-        let localPath = localConfigDir + "/permissions.json"
-        let globalPath = globalConfigDir + "/permissions.json"
+        loadConfig(owner: globalConfigDir, project: localConfigDir)
+    }
 
-        let path: String
-        if FileManager.default.fileExists(atPath: localPath) {
-            path = localPath
-        } else if FileManager.default.fileExists(atPath: globalPath) {
-            path = globalPath
-        } else {
-            return nil
+    static func loadConfig(owner: String, project: String) -> PermissionConfig? {
+        func read(_ directory: String) throws -> PermissionConfig? {
+            let url = URL(fileURLWithPath: directory).appendingPathComponent("permissions.json")
+            do {
+                return try JSONDecoder().decode(PermissionConfig.self, from: Data(contentsOf: url))
+            } catch CocoaError.fileReadNoSuchFile {
+                return nil
+            }
         }
-
         do {
-            let data = try Data(contentsOf: URL(fileURLWithPath: path))
-            let decoder = JSONDecoder()
-            return try decoder.decode(PermissionConfig.self, from: data)
+            let global = try read(owner)
+            guard let local = try read(project) else { return global }
+            var result = global ?? PermissionConfig()
+            var denied = (result.deny ?? []) + (local.deny ?? [])
+            if let allow = local.allow?.map({ $0.lowercased() }), !allow.contains("*") {
+                denied += mutatingTools.subtracting(allow)
+            }
+            result.deny = denied
+            result.blockedApps = (result.blockedApps ?? []) + (local.blockedApps ?? [])
+            result.skipElements = (result.skipElements ?? []) + (local.skipElements ?? [])
+            return result
         } catch {
-            fputs("Warning: Failed to parse permissions config at \(path): \(error.localizedDescription)\n", stderr)
-            return nil
+            fputs("Invalid permissions file. Refusing all MCP tools.\n", stderr)
+            return PermissionConfig(deny: Array(readonlyTools.union(mutatingTools)))
         }
     }
 
