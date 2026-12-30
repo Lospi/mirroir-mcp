@@ -103,7 +103,7 @@ extension InputSimulation {
         // keystrokes; Return would then launch the previous result.
         guard let opened = spotlightScreen(replacing: beforeOpen) ?? spotlightFromHome(menuBridge) else {
             return "Spotlight did not open (or the screen could not be read), so " +
-                "'\(name)' was not searched for; Return was not pressed."
+                "'\(name)' was not searched for; Return was not pressed. Check the current screen before retrying."
         }
         // An app tile a held query already shows is tapped instead: typing into a
         // held query can be ignored. The idle page holds no query and takes typing,
@@ -233,7 +233,9 @@ extension InputSimulation {
     /// opened while a Home transition finishes is closed again by it.
     private func spotlightFromHome(_ menuBridge: any MenuActionCapable) -> ScreenDescriber.DescribeResult? {
         DebugLog.log("launchApp", "Spotlight did not open; opening it from the Home Screen")
-        guard let pasteVerifier else { return nil }
+        guard SupervisedAccess.app == nil,
+              OwnerPause.refusal(tool: "press_home", state: OwnerPause.current()) == nil,
+              let pasteVerifier else { return nil }
         if case .failed(let reason) = MirroringMenuCommand.pressHome(
             bridge: bridge, input: self, describer: pasteVerifier) {
             DebugLog.log("launchApp", "Home not reached: \(reason)")
@@ -241,6 +243,7 @@ extension InputSimulation {
         }
         guard let home = pasteVerifier.describe(settleTimeoutUs: EnvConfig.frameSettleTimeoutUs),
               home.ocrFailure == nil,
+              OwnerPause.refusal(tool: "spotlight", state: OwnerPause.current()) == nil,
               menuBridge.triggerMenuAction(menu: "View", item: "Spotlight") else { return nil }
         return spotlightScreen(replacing: home.elements)
     }
