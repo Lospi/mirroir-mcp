@@ -367,6 +367,23 @@ final class NavigationToolHandlerTests: XCTestCase {
         XCTAssertTrue(extractText(response)?.contains("press_home") ?? false)
     }
 
+    func testSpotlightVerificationUsesOnlyAuthorizedLocalOCR() {
+        bridge.menuActionResult = true
+        for read in [false, true] {
+            let grants = read ? ["spotlight", "describe_screen"] : ["spotlight"]
+            let policy = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: grants))
+            server = MCPServer(policy: policy, transport: .stdio)
+            let ocr = StubDescriber()
+            ocr.describeResult = describeResult(with: [TapPoint(text: "Weather", tapX: 70, tapY: 300, confidence: 0.9)])
+            let registry = makeTestRegistry(bridge: bridge, input: input, describer: describer, ocrDescriber: ocr)
+            MirroirMCP.registerNavigationTools(server: server, registry: registry, policy: policy)
+            let reply = callTool("spotlight")
+            XCTAssertEqual(isError(reply), read, "Only the authorized read detects the unchanged screen")
+            XCTAssertEqual(ocr.describeCallCount, read ? 2 : 0)
+            XCTAssertEqual(describer.describeCallCount, 0)
+        }
+    }
+
     func testSpotlightFailure() {
         bridge.menuActionResult = false
         let response = callTool("spotlight")

@@ -217,8 +217,14 @@ extension MirroirMCP {
                 case .resolved(let resolved): ctx = resolved
                 case .refused(let refusal): return refusal
                 }
+                guard policy.checkTool("describe_screen") == .allowed else {
+                    if let error = MirroringMenuCommand.spotlight.press(bridge: ctx.bridge, input: ctx.input) {
+                        return .error(error)
+                    }
+                    return .text("Sent Spotlight command. Screen verification requires describe_screen.")
+                }
                 if let error = MirroringMenuCommand.openSpotlight(
-                    bridge: ctx.bridge, input: ctx.input, describer: ctx.describer) {
+                    bridge: ctx.bridge, input: ctx.input, describer: ctx.ocrDescriber) {
                     return .error(error)
                 }
                 return .text("Opened Spotlight search")
