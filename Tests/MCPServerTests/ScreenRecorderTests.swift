@@ -138,6 +138,18 @@ final class ScreenRecorderTests: XCTestCase {
         XCTAssertEqual(stop.endedEarly, "the recording reached its 1-second limit")
     }
 
+    func testStopDuringLimitShutdownCollectsTheLimitResult() {
+        let marker = video + ".stopping"
+        let recorder = recorder(#"trap 'echo stopping > "$0.stopping"; sleep 0.5; exit 2' INT; while :; do sleep 0.1; done"#)
+        XCTAssertNil(recorder.startRecording(fileName: videoName, maxSeconds: 1))
+        waitUntil { FileManager.default.fileExists(atPath: marker) }
+        XCTAssertTrue(recorder.isRecording)
+        let stop = recorder.stopRecording()
+        XCTAssertNil(stop.error)
+        XCTAssertEqual(stop.filePath, video)
+        XCTAssertEqual(stop.endedEarly, "the recording reached its 1-second limit")
+    }
+
     /// screencapture can ignore SIGINT; the stop then ends it instead of waiting forever.
     func testAStopEndsAProcessThatIgnoresTheInterrupt() {
         let grace = ScreenRecorder.StopGrace(interrupt: 0.5, terminate: 0.5)

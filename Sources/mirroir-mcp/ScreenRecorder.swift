@@ -249,11 +249,13 @@ final class ScreenRecorder: Sendable {
         }
 
         var endedEarly: String?
-        if process.isRunning {
-            end(process)
-        } else if let limit = state.withLock({ $0.limitReached ? $0.limitSeconds : nil }) {
+        // The timer owns the shutdown once it claims the limit. A manual
+        // stop that won the lock first already excluded it via stopping.
+        if let limit = state.withLock({ $0.limitReached ? $0.limitSeconds : nil }) {
             process.waitUntilExit()
             endedEarly = "the recording reached its \(limit)-second limit"
+        } else if process.isRunning {
+            end(process)
         } else {
             process.waitUntilExit()
             let at = state.withLock { $0.endedEarlyAt }
