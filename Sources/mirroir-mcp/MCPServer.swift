@@ -393,6 +393,10 @@ final class MCPServer: Sendable {
         // A call aimed at another Mac's serve goes there once this Mac's policy allowed it.
         // That server reads its own screen for its own driving check.
         if let route = remoteRoute.withLock({ $0 }), let remote = route(toolName, arguments) {
+            // Older remote servers can capture frames for either diagnostic.
+            if (toolName == "check_health" || toolName == "status") && !permits("screenshot") {
+                return toolCallFailure("Remote diagnostics require screenshot permission", id: request.id, modern: modern)
+            }
             let fields = privacy.forward(to: remote, tool: toolName, arguments: arguments, call: call)
             return JSONRPCResponse(id: request.id, result: completeResult(fields, modern: modern), error: nil)
         }

@@ -59,7 +59,9 @@ final class StubBridge: MenuActionCapable, @unchecked Sendable {
     /// (simulates an overlay that fades a moment after the session resumed).
     var connectsAt: Date?
 
+    private(set) var stateReads = 0
     func getState() -> WindowState {
+        stateReads += 1
         if let connectsAt, Date() >= connectsAt { state = .connected }
         return state
     }
@@ -286,8 +288,10 @@ final class StubCapture: ScreenCapturing, @unchecked Sendable {
         return Data(base64Encoded: captureResult)
     }
 
+    private(set) var base64Reads = 0
     func captureBase64() -> String? {
-        captureResult
+        base64Reads += 1
+        return captureResult
     }
 }
 

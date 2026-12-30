@@ -74,7 +74,7 @@ extension MirroirMCP {
             name: "check_health",
             description: """
                 Run a comprehensive health check of the iPhone Mirroring setup. \
-                Checks mirroring window state, screen capture availability, \
+                With screenshot permission, checks window state and capture. Checks \
                 the Accessibility and event-posting grants input needs, and \
                 the keyboardLayout setting. \
                 Use this to diagnose setup issues in a single call.
@@ -83,14 +83,14 @@ extension MirroirMCP {
                 "type": .string("object"),
                 "properties": .object([:]),
             ],
-            handler: { args in
+            handler: { [weak server] args in
                 let ctx: TargetContext
                 switch registry.resolveForTool(args) {
                 case .resolved(let resolved): ctx = resolved
                 case .refused(let refusal): return refusal
                 }
                 return .text(MirroringHealth.checkHealth(
-                    ctx: ctx, updateNotice: updateNotice, inputGrants: inputGrants,
+                    ctx: ctx, allowCapture: server?.permits("screenshot") == true, updateNotice: updateNotice, inputGrants: inputGrants,
                     makeTextRecognizer: makeTextRecognizer))
             }
         ))
@@ -100,19 +100,20 @@ extension MirroirMCP {
             name: "status",
             description: """
                 Get the current status of the iPhone Mirroring connection. \
-                Returns whether the app is running, connected, paused, or has no window.
+                Reports process availability. Detailed window state requires screenshot permission.
                 """,
             inputSchema: [
                 "type": .string("object"),
                 "properties": .object([:]),
             ],
-            handler: { args in
+            handler: { [weak server] args in
                 let ctx: TargetContext
                 switch registry.resolveForTool(args) {
                 case .resolved(let resolved): ctx = resolved
                 case .refused(let refusal): return refusal
                 }
-                return .text(MirroringHealth.status(ctx: ctx, updateNotice: updateNotice))
+                return .text(MirroringHealth.status(
+                    ctx: ctx, allowCapture: server?.permits("screenshot") == true, updateNotice: updateNotice))
             }
         ))
     }

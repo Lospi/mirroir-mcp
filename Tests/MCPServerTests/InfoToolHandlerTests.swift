@@ -30,7 +30,10 @@ final class InfoToolHandlerTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        let policy = PermissionPolicy(skipPermissions: true, config: nil)
+        configure(PermissionPolicy(skipPermissions: true, config: nil))
+    }
+
+    private func configure(_ policy: PermissionPolicy) {
         server = MCPServer(policy: policy, transport: .stdio)
         bridge = StubBridge()
         input = StubInput()
@@ -157,6 +160,39 @@ final class InfoToolHandlerTests: XCTestCase {
     }
 
     // MARK: - check_health
+
+    func testRestrictedDiagnosticsNeverReadFrames() {
+        for config: PermissionConfig? in [nil, PermissionConfig(allow: ["describe_screen"]),
+                                         PermissionConfig(allow: ["*"], deny: ["screenshot"])] {
+            configure(PermissionPolicy(skipPermissions: false, config: config))
+            let health = extractText(callTool("check_health")) ?? ""
+            XCTAssertTrue(health.contains("screen capture skipped"), health)
+            XCTAssertTrue(health.contains("Text recognition working"), health)
+            XCTAssertFalse(health.contains("All checks passed"))
+            XCTAssertTrue(extractText(callTool("status"))?.contains("process is running") == true)
+            XCTAssertEqual(bridge.stateReads, 0)
+            XCTAssertEqual(capture.base64Reads, 0)
+        }
+    }
+
+    func testExplicitScreenGrantAllowsHealthProbe() {
+        configure(PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: ["screenshot"])))
+        XCTAssertTrue(extractText(callTool("check_health"))?.contains("Screen capture working") == true)
+        XCTAssertEqual(capture.base64Reads, 1)
+    }
+
+    func testRemoteDiagnosticsRequireScreenConsent() throws {
+        configure(PermissionPolicy(skipPermissions: false, config: nil))
+        let url = try XCTUnwrap(URL(string: "https://example.invalid/mcp"))
+        server.setRemoteRoute { _, _ in
+            RemoteTarget(name: "test", url: url, credential: .token(env: "UNSET_TEST_TOKEN"))
+        }
+        for tool in ["check_health", "status"] {
+            let reply = callTool(tool)
+            let reason = reply.error?.message ?? extractText(reply) ?? ""
+            XCTAssertTrue(reason.contains("Remote diagnostics require screenshot permission"), reason)
+        }
+    }
 
     func testCheckHealthAllOk() {
         bridge.state = .connected

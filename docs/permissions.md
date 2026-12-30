@@ -14,6 +14,8 @@ A call that does another tool's work is checked as that tool: `describe_screen` 
 
 `run_steps`, `generate_skill`, `measure`, text taps, and `expect` or `expect_change` on actions need `describe_screen` for their screen reports. A plain coordinate tap works with only `tap` and omits the screen report.
 
+Without screenshot permission, `check_health` skips capture and detailed window state. Its OCR self-test uses generated text. `status` reports process availability without inspecting the window. Both tools require screenshot permission for remote targets because a remote server may capture frames.
+
 ## Config File
 
 Create `~/.mirroir-mcp/permissions.json` for grants. A project file can only add denials, narrow mutating tools, or add blocked apps, per-app denials, confirmation patterns, skipped elements and driving restrictions. Invalid files deny all registered tools. Explicit denials override app grants:
