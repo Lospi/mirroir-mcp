@@ -70,6 +70,8 @@ enum MirroringMenuCommand: String, CaseIterable {
     static func openSpotlight(bridge: any WindowBridging, input: any InputProviding,
                               describer: any ScreenDescribing) -> String? {
         let before = describer.describe(settleTimeoutUs: EnvConfig.frameSettleTimeoutUs)?.elements
+        // The menu action toggles Spotlight. Leave an existing search open.
+        if let before, SpotlightDetector.isSpotlightVisible(elements: before) { return nil }
         if let error = spotlight.press(bridge: bridge, input: input) { return error }
         guard let before,
               let after = describer.describe(settleTimeoutUs: EnvConfig.frameSettleTimeoutUs)?.elements,

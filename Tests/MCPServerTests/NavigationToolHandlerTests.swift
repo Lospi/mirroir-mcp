@@ -384,6 +384,13 @@ final class NavigationToolHandlerTests: XCTestCase {
         }
     }
 
+    func testSpotlightAlreadyOpenIsNotToggledClosed() {
+        describer.describeResult = spotlightHoldingAQuery
+        XCTAssertFalse(isError(callTool("spotlight")))
+        XCTAssertTrue(bridge.menuActionCalls.isEmpty)
+        XCTAssertEqual(describer.describeCallCount, 1)
+    }
+
     func testSpotlightFailure() {
         bridge.menuActionResult = false
         let response = callTool("spotlight")
