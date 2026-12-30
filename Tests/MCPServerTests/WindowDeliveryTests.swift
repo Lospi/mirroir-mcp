@@ -161,7 +161,10 @@ final class WindowDeliveryTests: XCTestCase {
                                        size: CGSize(width: 410, height: 898), pid: 99_999)
         let input = InputSimulation(bridge: bridge, keyboardLayouts: .usQWERTY,
                                     keyPoster: RecordingKeyPoster(), windowPoster: poster,
-                                    macFront: Self.front(owner: 100))
+                                    macFront: MacFront(ownerPID: { 100 },
+                                                       bringForward: { _ in XCTFail("Unexpected activation") },
+                                                       pointer: { .zero },
+                                                       movePointer: { _ in XCTFail("Unexpected pointer move") }))
         XCTAssertNil(input.swipe(fromX: 200, fromY: 600, toX: 200, toY: 200,
                                  durationMs: 300, cursorMode: nil))
         XCTAssertEqual(poster.keyFocusWindows, [windowID], "one focus record for the gesture")
