@@ -39,13 +39,17 @@ extension InputSimulation {
         let byWindow = Self.swipesByWindow(
             canStamp: windowPoster?.canStampEvents == true, hidOnly: SwipeRoute.hidOnly,
             windowOwner: bridge.getWindowInfo()?.pid)
-        let handback = byWindow ? FrontHandback.nothing(macFront) : beginFrontHandback()
-        defer { handback.finish(targetPID: targetPID) }
+        // Preparation can fall back to HID if the window loses its address.
+        // Remember the original front before preparation can activate the mirror.
+        let handback = beginFrontHandback()
         if windowPoster != nil, !byWindow {
             DebugLog.log("swipe", "HID: window swipe disabled"
                 + "\(SwipeRoute.hidOnly ? " (HID only asked)" : ""); the front app is taken and handed back")
         }
         let prep = preparePointingInput(tag: "swipe", x: fromX, y: fromY, byWindow: byWindow)
+        defer {
+            if prep.windowPoster == nil { handback.finish(targetPID: targetPID) }
+        }
         guard let prepInfo = prep.info else { return prep.error ?? "Unknown error" }
 
         let bounded = windowContaining(
