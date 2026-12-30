@@ -66,6 +66,8 @@ public struct PermissionConfig: Codable, Sendable {
     public var deny: [String]?
     /// App names that launch_app should refuse to open (case-insensitive).
     public var blockedApps: [String]?
+    /// App names that open only once the owner, asked on the Mac, allows it. `blockedApps` wins for an app in both.
+    public var askApps: [String]?
     /// Element text patterns the explorer should never tap (case-insensitive containment).
     public var skipElements: [String]?
     /// Extra text patterns that make a skill step require confirmation before a
@@ -85,7 +87,7 @@ public struct PermissionConfig: Codable, Sendable {
 
     public init(
         allow: [String]? = nil, deny: [String]? = nil,
-        blockedApps: [String]? = nil, skipElements: [String]? = nil,
+        blockedApps: [String]? = nil, askApps: [String]? = nil, skipElements: [String]? = nil,
         confirmElements: [String]? = nil,
         perApp: [String: AppToolRules]? = nil,
         driving: DrivingRules? = nil
@@ -93,6 +95,7 @@ public struct PermissionConfig: Codable, Sendable {
         self.allow = allow
         self.deny = deny
         self.blockedApps = blockedApps
+        self.askApps = askApps
         self.skipElements = skipElements
         self.confirmElements = confirmElements
         self.perApp = perApp
@@ -112,6 +115,8 @@ public struct PermissionPolicy: Sendable {
     public let fileSource: @Sendable () -> PermissionReading
     /// Reads the driving rules as they are now: by default from `fileSource`.
     public let drivingSource: @Sendable () -> DrivingRules?
+    /// Whether the owner allowed an app of `askApps` for the call running now. By default none.
+    public let ownerAllowed: @Sendable (String) -> Bool
 
     /// Base directory name for config files (both global and project-local).
     public static let configDirName = ".mirroir-mcp"
@@ -183,13 +188,15 @@ public struct PermissionPolicy: Sendable {
     public init(
         skipPermissions: Bool, config: PermissionConfig?,
         fileSource: (@Sendable () -> PermissionReading)? = nil,
-        drivingSource: (@Sendable () -> DrivingRules?)? = nil
+        drivingSource: (@Sendable () -> DrivingRules?)? = nil,
+        ownerAllowed: @escaping @Sendable (String) -> Bool = { _ in false }
     ) {
         let read = fileSource ?? { PermissionReading(config: config) }
         self.skipPermissions = skipPermissions
         self.config = config
         self.fileSource = read
         self.drivingSource = drivingSource ?? { read().config?.driving }
+        self.ownerAllowed = ownerAllowed
     }
 
     /// The driving rules while driving mode is on, nil otherwise. Neither
@@ -203,7 +210,8 @@ public struct PermissionPolicy: Sendable {
     /// knows whether reading the screen for app icons is worth it.
     public var restrictsApps: Bool {
         let now = fileSource()
-        return now.rulesUnknown || !(now.config?.blockedApps ?? []).isEmpty || driving != nil
+        return now.rulesUnknown || !(now.config?.blockedApps ?? []).isEmpty
+            || !(now.config?.askApps ?? []).isEmpty || driving != nil
     }
 
     /// The element texts the owner keeps from being tapped, as listed now.
@@ -338,7 +346,7 @@ public struct PermissionPolicy: Sendable {
                 + AgentInstruction.userDecides)
         }
 
-        return .allowed
+        return checkAskedApp(appName, in: now.config)
     }
 
     /// Whether a tool should appear in tools/list output.
@@ -389,6 +397,7 @@ public struct PermissionPolicy: Sendable {
         }
         result.deny = denied
         result.blockedApps = (result.blockedApps ?? []) + (local.blockedApps ?? [])
+        result.askApps = (result.askApps ?? []) + (local.askApps ?? [])
         result.skipElements = (result.skipElements ?? []) + (local.skipElements ?? [])
         result.confirmElements = (result.confirmElements ?? []) + (local.confirmElements ?? [])
         var rules = result.perApp ?? [:]
