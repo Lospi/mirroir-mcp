@@ -54,9 +54,7 @@ class TwoClientServerCase: XCTestCase {
             elements: [TapPoint(text: "Search", tapX: 200, tapY: 840, confidence: 0.99)],
             screenshotBase64: "")
         let policy = PermissionPolicy(skipPermissions: true, config: nil)
-        server = MCPServer(policy: policy, transport: .http)
-        registry = makeRegistry(input: input, describer: describer)
-        MirroirMCP.registerTools(server: server, registry: registry, policy: policy)
+        useServer(targets: makeRegistry(input: input, describer: describer), policy: policy)
 
         let resource = try XCTUnwrap(ResourceIdentifier("https://phone.example.com/mcp"))
         func grant(_ id: String) -> AccessGrantSummary {
@@ -71,6 +69,12 @@ class TwoClientServerCase: XCTestCase {
                     string: "https://phone.example.com/.well-known/oauth-protected-resource/mcp")),
                 scope: "mcp")),
             allowedOrigins: [])
+    }
+
+    fileprivate func useServer(targets: TargetRegistry, policy: PermissionPolicy) {
+        server = MCPServer(policy: policy, transport: .http)
+        registry = targets
+        MirroirMCP.registerTools(server: server, registry: targets, policy: policy)
     }
 
     /// One tool call sent with `bearer` through the endpoint; the text of its reply.
@@ -102,5 +106,23 @@ class TwoClientServerCase: XCTestCase {
     /// The targets of the server under test: one iPhone, unless a class needs more.
     func makeRegistry(input: StubInput, describer: StubDescriber) -> TargetRegistry {
         makeTestRegistry(bridge: StubBridge(), input: input, describer: describer)
+    }
+}
+
+final class CallerDiagnosticConsentTests: TwoClientServerCase {
+    func testRemoteDiagnosticsRequireConsentOnlyOnTheSwitchedClient() throws {
+        let remote = RemoteTarget(name: "xr", url: try XCTUnwrap(URL(string: "http://127.0.0.1:1/mcp")),
+                                  credential: .token(env: "UNSET_TEST_TOKEN"))
+        let targets = TargetRegistry(targets: ["iphone": try XCTUnwrap(registry.resolve("iphone"))],
+                                     defaultName: "iphone", remotes: ["xr": remote])
+        let policy = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: ["switch_target"]))
+        useServer(targets: targets, policy: policy)
+        _ = try call("switch_target", ["target": .string("xr")], bearer: alice)
+        for tool in ["check_health", "status"] {
+            let reply = try call(tool, [:], bearer: alice)
+            XCTAssertTrue(reply.contains("Remote diagnostics require screenshot permission"), reply)
+        }
+        let local = try call("status", [:], bearer: bob)
+        XCTAssertTrue(local.contains("Window state requires screenshot permission"), local)
     }
 }
