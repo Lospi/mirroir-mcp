@@ -46,13 +46,13 @@ final class MirroringShortcutKeysTests: XCTestCase {
                        ["hold_keys", "press_home"])
     }
 
-    func testACallerAllowedOnlyPressHomeHoldsNoOtherKeyWithIt() {
+    func testHoldingHomeRequiresBothTheCalledToolAndTheShortcut() {
         let input = StubInput()
-        let policy = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: ["press_home"]))
-        let server = MCPServer(policy: policy, transport: .stdio)
-        MirroirMCP.registerHoldKeysTools(server: server, registry: makeTestRegistry(bridge: StubBridge(), input: input),
-                                         policy: policy)
-        func hold(_ keys: [String]) -> (text: String, isError: Bool) {
+        func hold(_ keys: [String], allow: [String] = ["press_home"]) -> (text: String, isError: Bool) {
+            let policy = PermissionPolicy(skipPermissions: false, config: PermissionConfig(allow: allow))
+            let server = MCPServer(policy: policy, transport: .stdio)
+            MirroirMCP.registerHoldKeysTools(server: server, registry: makeTestRegistry(bridge: StubBridge(), input: input),
+                                             policy: policy)
             let request = JSONRPCRequest(
                 jsonrpc: "2.0", id: .number(1), method: "tools/call",
                 params: .object(["name": .string("hold_keys"),
@@ -67,7 +67,10 @@ final class MirroringShortcutKeysTests: XCTestCase {
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("'hold_keys'"), refused.text)
         XCTAssertTrue(input.holdKeysCalls.isEmpty, "no key was held")
-        XCTAssertFalse(hold(["command", "1"]).isError, "the shortcut alone is press_home's work")
+        XCTAssertTrue(hold(["command", "1"]).isError)
+        XCTAssertTrue(hold(["command", "1"], allow: ["hold_keys"]).isError)
+        XCTAssertTrue(input.holdKeysCalls.isEmpty)
+        XCTAssertFalse(hold(["command", "1"], allow: ["press_home", "hold_keys"]).isError)
         XCTAssertEqual(input.holdKeysCalls.count, 1)
     }
 

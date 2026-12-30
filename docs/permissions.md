@@ -10,7 +10,7 @@ Grant `describe_screen` alone for local OCR. A separate `screenshot` grant enabl
 
 Restricted tools are hidden from `tools/list` entirely — the MCP client never sees them unless you allow them.
 
-A call that does another tool's work is checked as that tool: `describe_screen` or `calibrate_component` with `scroll` needs `swipe` as well as its own permission (a read you put in `deny` stays denied when it scrolls), and Cmd+1, Cmd+2 or Cmd+3, sent by `press_key`, `hold_keys` or a `run_steps` step, needs `press_home`, `press_app_switcher` or `spotlight`. Sent alone, the shortcut needs only that; with another modifier, another held key or a drag, the call also needs `press_key` or `hold_keys`.
+A call that does another tool's work is checked as that tool: `describe_screen` or `calibrate_component` with `scroll` needs `swipe` as well as its own permission (a read you put in `deny` stays denied when it scrolls), and Cmd+1, Cmd+2 or Cmd+3, sent by `press_key`, `hold_keys` or a `run_steps` step, needs `press_home`, `press_app_switcher` or `spotlight`. Direct calls also require the named tool (`press_key` or `hold_keys`), even for a shortcut alone. Inside `run_steps`, adding another modifier to a shortcut requires `press_key` as well.
 
 `run_steps`, `generate_skill`, `measure`, text taps, and `expect` or `expect_change` on actions need `describe_screen` for their screen reports. A plain coordinate tap works with only `tap` and omits the screen report.
 
