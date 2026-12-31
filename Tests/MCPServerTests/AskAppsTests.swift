@@ -119,6 +119,17 @@ final class AskAppsTests: XCTestCase {
         }
     }
 
+    func testCancelledSessionApprovalIsNotSaved() {
+        let owner = ScriptedOwner([.session, .refused])
+        let server = server(owner)
+        let control = MCPCallControl()
+        owner.whileAsked = { control.cancel(reason: "withdrawn") }
+        XCTAssertNotNil(launch(server, "Mail", control))
+        owner.whileAsked = {}
+        XCTAssertNotNil(launch(server, "Mail"))
+        XCTAssertEqual(owner.asked.count, 2)
+    }
+
     func testDontAllowIsRememberedForAWhile() {
         let owner = ScriptedOwner([.refused, .once])
         let server = server(owner)

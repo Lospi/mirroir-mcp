@@ -234,7 +234,7 @@ extension InputSimulation {
     private func spotlightFromHome(_ menuBridge: any MenuActionCapable) -> ScreenDescriber.DescribeResult? {
         DebugLog.log("launchApp", "Spotlight did not open; opening it from the Home Screen")
         guard SupervisedAccess.app == nil,
-              OwnerPause.refusal(tool: "press_home", state: OwnerPause.current()) == nil,
+              InputHold.refusal(tools: ["press_home"]) == nil,
               let pasteVerifier else { return nil }
         if case .failed(let reason) = MirroringMenuCommand.pressHome(
             bridge: bridge, input: self, describer: pasteVerifier) {
@@ -243,7 +243,7 @@ extension InputSimulation {
         }
         guard let home = pasteVerifier.describe(settleTimeoutUs: EnvConfig.frameSettleTimeoutUs),
               home.ocrFailure == nil,
-              OwnerPause.refusal(tool: "spotlight", state: OwnerPause.current()) == nil,
+              InputHold.refusal(tools: ["spotlight"]) == nil,
               menuBridge.triggerMenuAction(menu: "View", item: "Spotlight") else { return nil }
         return spotlightScreen(replacing: home.elements)
     }

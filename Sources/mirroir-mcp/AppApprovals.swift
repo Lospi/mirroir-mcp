@@ -131,6 +131,10 @@ final class AppApprovals: @unchecked Sendable {
     }
 
     private func refusal(app: String, scope: Scope) -> String? {
+        guard !scope.call.isCancelled, !AppNameKey.key(app).isEmpty,
+              !app.unicodeScalars.contains(where: {
+                  [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
+              }) else { return "Cannot request approval for this launch." }
         let entry = Entry(session: scope.asker.session, app: AppNameKey.key(app))
         if let refused = lock.withLock({ refusals[entry] }), now().timeIntervalSince(refused) < Self.refusalSeconds {
             return Self.saidNo(app)
@@ -151,6 +155,7 @@ final class AppApprovals: @unchecked Sendable {
         let ended = now()
         lock.withLock { answered = ended }
         count(answer, session: entry.session, cancelled: scope.call.isCancelled, at: ended)
+        guard !scope.call.isCancelled else { return "App launch cancelled. No approval was saved." }
         DebugLog.persist("askApps", "\(app): \(answer)")
         switch answer {
         case .once:

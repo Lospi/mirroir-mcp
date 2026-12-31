@@ -43,7 +43,9 @@ enum SupervisedAccess {
     }
 
     static func approve(app: String, tool: String, arguments: [String: JSONValue]) -> Bool {
-        guard let prompt = review(app: app, tool: tool, arguments: arguments) else { return false }
+        guard let prompt = review(app: app, tool: tool, arguments: arguments),
+              let question = OpenQuestion.open() else { return false }
+        defer { withExtendedLifetime(question) {} }
         var response: CFOptionFlags = 0
         let result = CFUserNotificationDisplayAlert(
             30, CFOptionFlags(kCFUserNotificationCautionAlertLevel), nil, nil, nil,

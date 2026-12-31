@@ -394,12 +394,19 @@ final class MCPServer: Sendable {
         }
 
         if let app = SupervisedAccess.app {
+            if let refusal = InputHold.refusal(tools: checkedTools, arguments: arguments) {
+                return refusedCall(request, refusal, modern: modern)
+            }
             let remote = remoteRoute.withLock { $0 }
             guard remote?(toolName, arguments) == nil,
                   SupervisedAccess.approve(app: app, tool: toolName, arguments: arguments),
                   !call.isCancelled else {
                 return JSONRPCResponse(id: request.id, result: nil,
                     error: JSONRPCError(code: -32602, message: "Supervised access refused"))
+            }
+            // The supervised prompt already approved this exact app for this call.
+            if toolName == "launch_app" {
+                AppApprovals.scope?.allowOnce(AppNameKey.key(app))
             }
         }
 
