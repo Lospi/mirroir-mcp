@@ -25,13 +25,14 @@ public struct PermissionReading: Sendable {
     /// Why the file cannot be read, naming it. Nil when it reads, or there is none.
     public let problem: String?
 
-    public init(config: PermissionConfig?, problem: String? = nil) {
+    public init(config: PermissionConfig?, problem: String? = nil, rulesUnknown: Bool = false) {
         self.config = config
         self.problem = problem
+        self.rulesUnknown = rulesUnknown || (problem != nil && config == nil)
     }
 
     /// A file is there and no version of it was ever read: its lists are unknown, not empty.
-    public var rulesUnknown: Bool { problem != nil && config == nil }
+    public let rulesUnknown: Bool
 }
 
 /// `permissions.json`, read again on every `current()`: owner grants with project restrictions.
@@ -52,15 +53,12 @@ public final class PermissionFile: @unchecked Sendable {
         [PermissionPolicy.localConfigDir, PermissionPolicy.globalConfigDir].map { $0 + "/permissions.json" }
     }
 
-    /// The first of `paths` that exists.
-    private static func existing(_ paths: [String]) -> String? {
-        paths.first { FileManager.default.fileExists(atPath: $0) }
-    }
-
-    /// The file whose rules apply, as an owner would write it: the global one
-    /// when none exists, since that is the one to create.
+    /// Name every contributing file, or the owner file to create if neither exists.
     public static func pathInForce(_ paths: [String] = defaultPaths) -> String {
-        ((existing(paths) ?? paths.last ?? "") as NSString).abbreviatingWithTildeInPath
+        var seen = Set<String>()
+        let files = paths.filter { seen.insert($0).inserted && FileManager.default.fileExists(atPath: $0) }
+        return (files.isEmpty ? [paths.last ?? ""] : files)
+            .map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: " and ")
     }
 
     /// The rules in force now. A file the owner removed leaves no rules; one
@@ -80,7 +78,8 @@ public final class PermissionFile: @unchecked Sendable {
                 } catch {
                     problems.append("\(path) cannot be read: \(Self.cause(error))")
                     guard lastRead[path] != nil else {
-                        return PermissionReading(config: nil, problem: problems.joined(separator: ". "))
+                        return PermissionReading(config: PermissionPolicy.closedConfig(merged),
+                                                 problem: problems.joined(separator: ". "), rulesUnknown: true)
                     }
                 }
                 if let rules = lastRead[path] {

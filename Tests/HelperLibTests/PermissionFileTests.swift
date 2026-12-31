@@ -111,6 +111,41 @@ final class PermissionFileTests: XCTestCase {
         XCTAssertNotNil(refusal(policy, "Mail"))
     }
 
+    func testLiveFilesRetainIndependentRestrictionsAndOnlyOwnerGrants() throws {
+        let paths = [path("local.json"), path("global.json")]
+        try write(#"{"allow":["tap"],"askApps":["Mail"],"blockedApps":["Wallet"]}"#)
+        try write(#"{"allow":["*"],"askApps":["Books"],"skipElements":["Buy"]}"#, "local.json")
+        let file = PermissionFile(paths: { paths })
+        let rules = PermissionPolicy(skipPermissions: false, config: file.current().config, fileSource: { file.current() })
+        XCTAssertEqual(rules.checkTool("tap"), .allowed)
+        XCTAssertNotEqual(rules.checkTool("screenshot"), .allowed)
+        XCTAssertEqual(rules.appToAskAbout("Mail"), "Mail")
+        XCTAssertEqual(rules.appToAskAbout("Books"), "Books")
+        try write("{", "local.json")
+        try write(#"{"blockedApps":["Books"]}"#)
+        XCTAssertNil(rules.appToAskAbout("Books"))
+        XCTAssertNotNil(refusal(rules, "Books"))
+        XCTAssertEqual(rules.skipElements, ["Buy"])
+        XCTAssertNotNil(rules.fileWarning)
+        try write("{")
+        try write(#"{"skipElements":["Send"]}"#, "local.json")
+        XCTAssertNotNil(refusal(rules, "Books"))
+        XCTAssertEqual(rules.skipElements, ["Send"])
+    }
+
+    func testUnseenBrokenFileDeniesEvenAppOverrides() throws {
+        let paths = [path("local.json"), path("global.json")]
+        try write(#"{"allow":["tap"],"perApp":{"Notes":{"allow":["tap"]}}}"#)
+        let file = PermissionFile(paths: { paths })
+        let rules = PermissionPolicy(skipPermissions: false, config: file.current().config, fileSource: { file.current() })
+        try write("{", "local.json")
+        XCTAssertNotEqual(rules.checkTool("tap"), .allowed)
+        XCTAssertNotEqual(rules.checkTool("tap", forApp: "Notes"), .allowed)
+        XCTAssertNotEqual(rules.checkTool("status"), .allowed)
+        XCTAssertEqual(rules.driving, DrivingRules(on: true, allowedApps: []))
+        XCTAssertTrue(file.current().config?.confirmElements?.contains("/.*/") == true)
+    }
+
     /// A refusal sends the owner to the file that holds the rule, not to the global one by habit.
     func testTheFileNamedIsTheOneInForce() throws {
         let paths = [path("local.json"), path("global.json")]

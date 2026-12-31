@@ -223,11 +223,25 @@ final class InputGrantWarningTests: XCTestCase {
         XCTAssertEqual(texts(server, "press_key"), ["ok", InputGrantCheck.warning([accessibility])!])
     }
 
-    /// While permissions.json does not read, every input reply says which rules apply.
+    func testNoValidRulesRefusesEvenWithPermissionsSkipped() {
+        let policy = PermissionPolicy(skipPermissions: true, config: nil,
+                                      fileSource: { PermissionReading(config: nil, problem: "invalid") })
+        let server = MCPServer(policy: policy, transport: .stdio)
+        for name in ["tap", "screenshot"] {
+            server.registerTool(MCPToolDefinition(
+                name: name, description: name, inputSchema: [:], handler: { _ in
+                    XCTFail("Unknown rules must prevent handler execution")
+                    return .text("unexpected")
+                }))
+            XCTAssertTrue(texts(server, name).first?.contains("Cannot read permissions") == true)
+        }
+    }
+
+    /// With cached rules, input replies warn that the latest edit could not be read.
     func testInputRepliesCarryTheUnreadablePermissionsFile() {
         let policy = PermissionPolicy(
             skipPermissions: true, config: nil,
-            fileSource: { PermissionReading(config: nil, problem: "p.json cannot be read: x") })
+            fileSource: { PermissionReading(config: PermissionConfig(), problem: "p.json cannot be read: x") })
         let server = MCPServer(policy: policy, transport: .stdio)
         for name in ["tap", "screenshot"] {
             server.registerTool(MCPToolDefinition(
