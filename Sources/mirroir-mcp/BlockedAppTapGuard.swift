@@ -107,9 +107,13 @@ enum BlockedAppTapGuard {
                 return nil
             }
         }
-        return refusal(at: point, elements: screen.elements, windowHeight: Double(window.height), policy: policy)
+        let reason = refusal(at: point, elements: screen.elements, windowHeight: Double(window.height), policy: policy)
             ?? SkippedElementGuard.refusal(
                 at: point, elements: screen.elements, windowSize: window, patterns: skipped)
+        if reason != nil, policy.checkTool("describe_screen") != .allowed {
+            return "Tap refused by screen safety rules. No input was sent."
+        }
+        return reason
     }
 
     /// The refusal for a tap whose screen could not be read for `reason`.

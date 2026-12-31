@@ -87,6 +87,14 @@ final class SkippedElementGuardTests: XCTestCase {
         XCTAssertTrue(refusal?.contains("the entry 'name' of skipElements") == true, refusal ?? "nil")
     }
 
+    func testTapOnlyRefusalDoesNotReturnPrivateScreenText() {
+        let policy = PermissionPolicy(skipPermissions: false, config: PermissionConfig(
+            allow: ["tap"], skipElements: ["Delete"]))
+        let size = Self.sizes[0]
+        let reason = refusal(at(0.2, 0.36, size), size, policy)
+        XCTAssertEqual(reason, "Tap refused by screen safety rules. No input was sent.")
+    }
+
     func testDoctorSaysWhatTheListStopsAndNamesAnUnreadableFile() {
         let reads = PermissionFileCheck.run(PermissionReading(config: PermissionConfig(skipElements: ["Delete"])))
         XCTAssertEqual(reads.status, .passed)
