@@ -25,15 +25,15 @@ import os
 final class MCPServer: Sendable {
     private let tools = OSAllocatedUnfairLock(initialState: [String: MCPToolDefinition]())
     private let sequenceAdvisor = RepeatedSequenceAdvisor()
-    private let policy: PermissionPolicy
+    let policy: PermissionPolicy
     /// Reads the screen of the target a tool call names, for the driving check
     /// (`DrivingGuard`) in front of every input. Nil until tools are registered.
     private let screenReader = OSAllocatedUnfairLock(
         initialState: (@Sendable ([String: JSONValue]) -> ScreenDescriber.DescribeResult?)?.none)
     /// The input grants as this Mac holds them, checked after each tool that
     /// sends input so a missing grant is named in its reply. Nil: not checked.
-    private let inputGrants = OSAllocatedUnfairLock(
-        initialState: (@Sendable () -> [DoctorCheck])?.none)
+    let inputGrants = OSAllocatedUnfairLock(
+        initialState: (grants: @Sendable () -> [DoctorCheck], hidPosts: @Sendable () -> Int)?.none)
     /// The remote target a tool call goes to, if any (carnet#102). Nil until tools are registered.
     private let remoteRoute = OSAllocatedUnfairLock(
         initialState: (@Sendable (String, [String: JSONValue]) -> RemoteTarget?)?.none)
@@ -47,6 +47,8 @@ final class MCPServer: Sendable {
     /// Both transports serve one request at a time, so this describes the
     /// request a tool handler is running under, and no other.
     let currentScope = OSAllocatedUnfairLock(initialState: RequestScope.none)
+    /// What the stdio client called itself in that handshake.
+    let handshakeClient = OSAllocatedUnfairLock(initialState: JSONValue?.none)
     /// How requests reach this server, which decides whether it may send its own.
     let transport: MCPTransport
     /// The stdio connection while `run(input:output:)` serves it; nil over HTTP.
@@ -55,7 +57,11 @@ final class MCPServer: Sendable {
     /// `capabilities.extensions`. A serve that accepts OAuth machine clients
     /// names `OAuthMetadata.clientCredentialsExtension`; stdio names none.
     let extensions: [String]
-    init(policy: PermissionPolicy, transport: MCPTransport, extensions: [String] = []) {
+    /// The owner's answers about the apps of `askApps`, for this server's callers.
+    let approvals: AppApprovals
+    init(policy: PermissionPolicy, transport: MCPTransport, extensions: [String] = [],
+         approvals: AppApprovals = AppApprovals()) {
+        self.approvals = approvals
         self.policy = policy
         self.transport = transport
         self.extensions = extensions
@@ -80,9 +86,11 @@ final class MCPServer: Sendable {
         remoteRoute.withLock { $0 = route }
     }
 
-    /// Set how the input grants are read for the warning after each input tool.
-    func setInputGrants(_ grants: @escaping @Sendable () -> [DoctorCheck]) {
-        inputGrants.withLock { $0 = grants }
+    /// Set how the input grants are read for the warning after each input tool,
+    /// and how the events posted to the HID event tap are counted.
+    func setInputGrants(_ grants: @escaping @Sendable () -> [DoctorCheck],
+                        hidPosts: @escaping @Sendable () -> Int = { HIDEventTap.count }) {
+        inputGrants.withLock { $0 = (grants, hidPosts) }
     }
 
     /// Set how the driving check reads the screen of the target a call names.
@@ -105,7 +113,7 @@ final class MCPServer: Sendable {
     /// clipboard). Driving mode is not asked: it reads the phone's screen
     /// before input, and a pasteboard write sends the phone no input.
     func permits(_ tool: String) -> Bool {
-        policy.checkTool(tool) == .allowed && OwnerPause.refusal(tool: tool, state: OwnerPause.current()) == nil
+        policy.checkTool(tool) == .allowed && InputHold.refusal(tools: [tool]) == nil
     }
 
     func handleRequest(_ request: JSONRPCRequest, call: MCPCallControl = MCPCallControl()) -> JSONRPCResponse? {
@@ -157,7 +165,11 @@ final class MCPServer: Sendable {
             return handleToolsList(request, modern: isModern)
         case "tools/call":
             let started = DispatchTime.now()
-            let response = handleToolsCall(request, modern: isModern, call: call)
+            let response = ToolCaller.$current.withValue(ToolCaller.of(call)) {
+                AppApprovals.$scope.withValue(approvalScope(for: call)) {
+                    handleToolsCall(request, modern: isModern, call: call)
+                }
+            }
             if EnvConfig.activityLog, let tool = request.params?.getToolName() {
                 let elapsed = (DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
                 let now = Date()
@@ -285,7 +297,7 @@ final class MCPServer: Sendable {
 
         // Remember what the client can do — sampling is a client capability,
         // and we may only ask for it if the client offered it.
-        recordHandshake(request.params?.member("capabilities"))
+        recordHandshake(request.params?.member("capabilities"), clientInfo: request.params?.member("clientInfo"))
 
         let result: JSONValue = .object([
             "protocolVersion": .string(negotiatedVersion),
@@ -339,6 +351,13 @@ final class MCPServer: Sendable {
         return JSONRPCResponse(id: request.id, result: result, error: nil)
     }
 
+    /// The answer to a tool call a check refused: `text` as the tool's error.
+    private func refusedCall(_ request: JSONRPCRequest, _ text: String, modern: Bool) -> JSONRPCResponse {
+        let result = completeResult(
+            ["content": .array([MCPContent.text(text).toJSON()]), "isError": .bool(true)], modern: modern)
+        return JSONRPCResponse(id: request.id, result: result, error: nil)
+    }
+
     private func handleToolsCall(_ request: JSONRPCRequest, modern: Bool, call: MCPCallControl) -> JSONRPCResponse {
         guard let toolName = request.params?.getToolName() else {
             return JSONRPCResponse(
@@ -358,12 +377,12 @@ final class MCPServer: Sendable {
 
         let privacy = MCPToolPrivacy(policy: policy)
         let arguments = privacy.arguments(for: toolName, from: request.params?.getArguments() ?? [:])
-        // A read that scrolls sends swipes: it passes the checks a swipe passes.
-        // A call that does another tool's work is checked as that tool, as each
-        // of them when it does several.
-        let checkedTools = MirroringShortcutKeys.checkedTools(
-            ScrollingRead.checkedTool(toolName, arguments: arguments), arguments: arguments)
-        let checkedTool = checkedTools[0]
+        // A read that scrolls sends swipes: it passes the checks a swipe passes
+        // as well as its own. A call that does another tool's work is checked
+        // as that tool, as each of them when it does several, and as itself
+        // too when it does more than their work. Every check below asks each.
+        let checkedTools = ScrollingRead.checkedTools(toolName, arguments: arguments)
+            .flatMap { MirroringShortcutKeys.checkedTools($0, arguments: arguments) }
         let observations = MCPToolPrivacy.requiresScreenText(toolName, arguments: arguments) ? ["describe_screen"] : []
         let decisions = ([toolName] + checkedTools + observations).map { policy.checkTool($0) }
         DebugLog.log("permission", "checkTool(\(checkedTools))=\(decisions)")
@@ -371,10 +390,13 @@ final class MCPServer: Sendable {
             if case .denied(let reason) = decision { return reason }
             return nil
         }).first {
-            return toolCallFailure(reason, id: request.id, modern: modern)
+            return refusedCall(request, reason, modern: modern)
         }
 
         if let app = SupervisedAccess.app {
+            if let refusal = InputHold.refusal(tools: checkedTools, arguments: arguments) {
+                return refusedCall(request, refusal, modern: modern)
+            }
             let remote = remoteRoute.withLock { $0 }
             guard remote?(toolName, arguments) == nil,
                   SupervisedAccess.approve(app: app, tool: toolName, arguments: arguments),
@@ -382,29 +404,42 @@ final class MCPServer: Sendable {
                 return JSONRPCResponse(id: request.id, result: nil,
                     error: JSONRPCError(code: -32602, message: "Supervised access refused"))
             }
+            // The supervised prompt already approved this exact app for this call.
+            if toolName == "launch_app" {
+                AppApprovals.scope?.allowOnce(AppNameKey.key(app))
+            }
         }
 
-        // The owner's pause covers every phone this server drives, a remote one included.
-        if let refusal = OwnerPause.refusal(
-            tool: checkedTool, arguments: arguments, state: OwnerPause.current()) {
-            DebugLog.log("permission", "owner pause refused \(toolName)")
-            return toolCallFailure(refusal, id: request.id, modern: modern)
+        // The owner's pause and an open question cover every phone this server drives, a remote one included.
+        if let refusal = InputHold.refusal(tools: checkedTools, arguments: arguments) {
+            DebugLog.log("permission", "input hold refused \(toolName)")
+            return refusedCall(request, refusal, modern: modern)
         }
-        // A call aimed at another Mac's serve goes there once this Mac's policy allowed it.
+        // A call aimed at another Mac's serve goes there once this Mac's policy allowed it:
+        // the tool, and the apps, URLs and steps its arguments name.
         // That server reads its own screen for its own driving check.
         if let route = remoteRoute.withLock({ $0 }), let remote = route(toolName, arguments) {
+            // Older remote servers can capture frames for either diagnostic.
+            if (toolName == "check_health" || toolName == "status") && !permits("screenshot") {
+                return refusedCall(request, "Remote diagnostics require screenshot permission", modern: modern)
+            }
+            if let denial = ForwardedCallCheck.denial(tool: toolName, arguments: arguments, policy: policy) {
+                DebugLog.log("permission", "\(toolName) not forwarded to \(remote.name): refused here")
+                return refusedCall(request, denial, modern: modern)
+            }
             let fields = privacy.forward(to: remote, tool: toolName, arguments: arguments, call: call)
             return JSONRPCResponse(id: request.id, result: completeResult(fields, modern: modern), error: nil)
         }
         let reader = screenReader.withLock { $0 }
-        if let refusal = DrivingGuard.refusal(tool: checkedTool, policy: policy, read: { reader?(arguments) }) {
+        if let refusal = DrivingGuard.refusal(tools: checkedTools, policy: policy, read: { reader?(arguments) }) {
             DebugLog.log("permission", "driving refused \(toolName)")
-            return toolCallFailure(refusal, id: request.id, modern: modern)
+            return refusedCall(request, refusal, modern: modern)
         }
         let context = MCPToolCallContext(
             inputResponses: Self.inputResponses(in: request),
             requestState: Self.requestState(in: request),
             call: call)
+        let hidPostsBefore = hidPosts
         // Synthetic input does not reset the idle timer: keep the screen saver off the mirror.
         let toolResult = DisplayAwake.shared.during("mirroir-mcp \(toolName)") { tool.handler(arguments, context) }
 
@@ -418,28 +453,16 @@ final class MCPServer: Sendable {
 
         var replyContent = toolResult.content
         let advice = sequenceAdvisor.observe(
-            tool: toolName, arguments: arguments, failed: toolResult.isError)
+            tool: toolName, arguments: arguments, failed: toolResult.isError, caller: ToolCaller.current)
         if let advice, policy.isToolVisible("run_steps") {
             replyContent.append(.text(advice))
         }
-        if DrivingGuard.sendsInput(toolName) || DrivingGuard.stepByStepTools.contains(toolName),
-           let grants = inputGrants.withLock({ $0 }),
-           let warning = InputGrantCheck.warning(grants()) {
-            replyContent.append(.text(warning))
-        }
+        replyContent += inputWarnings(tool: toolName, hidPostsBefore: hidPostsBefore)
         let content: JSONValue = .array(privacy.filter(replyContent).map { $0.toJSON() })
         let result = completeResult([
             "content": content,
             "isError": .bool(toolResult.isError),
         ], modern: modern)
         return JSONRPCResponse(id: request.id, result: result, error: nil)
-    }
-
-    private func toolCallFailure(_ reason: String, id: RequestID?, modern: Bool) -> JSONRPCResponse {
-        let result = completeResult([
-            "content": .array([MCPContent.text(reason).toJSON()]),
-            "isError": .bool(true),
-        ], modern: modern)
-        return JSONRPCResponse(id: id, result: result, error: nil)
     }
 }

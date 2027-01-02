@@ -66,7 +66,9 @@ public struct PermissionConfig: Codable, Sendable {
     public var deny: [String]?
     /// App names that launch_app should refuse to open (case-insensitive).
     public var blockedApps: [String]?
-    /// Element text patterns the explorer should never tap (case-insensitive containment).
+    /// App names that open only once the owner, asked on the Mac, allows it. `blockedApps` wins for an app in both.
+    public var askApps: [String]?
+    /// Element text patterns exploration and live taps must skip (case-insensitive containment).
     public var skipElements: [String]?
     /// Extra text patterns that make a skill step require confirmation before a
     /// run may execute it. Layered on top of
@@ -85,7 +87,7 @@ public struct PermissionConfig: Codable, Sendable {
 
     public init(
         allow: [String]? = nil, deny: [String]? = nil,
-        blockedApps: [String]? = nil, skipElements: [String]? = nil,
+        blockedApps: [String]? = nil, askApps: [String]? = nil, skipElements: [String]? = nil,
         confirmElements: [String]? = nil,
         perApp: [String: AppToolRules]? = nil,
         driving: DrivingRules? = nil
@@ -93,6 +95,7 @@ public struct PermissionConfig: Codable, Sendable {
         self.allow = allow
         self.deny = deny
         self.blockedApps = blockedApps
+        self.askApps = askApps
         self.skipElements = skipElements
         self.confirmElements = confirmElements
         self.perApp = perApp
@@ -106,9 +109,14 @@ public struct PermissionPolicy: Sendable {
     public let skipPermissions: Bool
     /// Optional config loaded from disk.
     public let config: PermissionConfig?
-    /// Reads the driving rules as they are now: by default from
-    /// `permissions.json` on every call, not from the `config` read at start.
+    /// Reads the rules that apply without a restart (`blockedApps`,
+    /// `askApps`, `skipElements`, `driving`) as they are now. The server gives it
+    /// `PermissionFile`; by default it answers with `config`.
+    public let fileSource: @Sendable () -> PermissionReading
+    /// Reads the driving rules as they are now: by default from `fileSource`.
     public let drivingSource: @Sendable () -> DrivingRules?
+    /// Whether the owner allowed an app of `askApps` for the call running now. By default none.
+    public let ownerAllowed: @Sendable (String) -> Bool
 
     /// Base directory name for config files (both global and project-local).
     public static let configDirName = ".mirroir-mcp"
@@ -123,8 +131,8 @@ public struct PermissionPolicy: Sendable {
         FileManager.default.currentDirectoryPath + "/" + configDirName
     }
 
-    /// Display path for error messages (shows the global config path with tilde).
-    public static let configPath = "~/.mirroir-mcp/permissions.json"
+    /// Display path for error messages: the file whose rules apply, with tilde.
+    public static var configPath: String { PermissionFile.pathInForce() }
 
     /// Tools that are always visible and allowed (observation-only, no side effects).
     public static let readonlyTools: Set<String> = ToolTraits.tools { $0.readOnly }
@@ -179,11 +187,16 @@ public struct PermissionPolicy: Sendable {
 
     public init(
         skipPermissions: Bool, config: PermissionConfig?,
-        drivingSource: @escaping @Sendable () -> DrivingRules? = { PermissionPolicy.loadConfig()?.driving }
+        fileSource: (@Sendable () -> PermissionReading)? = nil,
+        drivingSource: (@Sendable () -> DrivingRules?)? = nil,
+        ownerAllowed: @escaping @Sendable (String) -> Bool = { _ in false }
     ) {
+        let read = fileSource ?? { PermissionReading(config: config) }
         self.skipPermissions = skipPermissions
         self.config = config
-        self.drivingSource = drivingSource
+        self.fileSource = read
+        self.drivingSource = drivingSource ?? { read().config?.driving }
+        self.ownerAllowed = ownerAllowed
     }
 
     /// The driving rules while driving mode is on, nil otherwise. Neither
@@ -196,13 +209,29 @@ public struct PermissionPolicy: Sendable {
     /// Whether `checkAppLaunch` can refuse any app right now, so a tap guard
     /// knows whether reading the screen for app icons is worth it.
     public var restrictsApps: Bool {
-        !(config?.blockedApps ?? []).isEmpty || driving != nil
+        let now = fileSource()
+        return now.rulesUnknown || !(now.config?.blockedApps ?? []).isEmpty
+            || !(now.config?.askApps ?? []).isEmpty || driving != nil
+    }
+
+    /// The element texts the owner keeps from being tapped, as listed now.
+    public var skipElements: [String] { fileSource().config?.skipElements ?? [] }
+
+    /// What the owner must know while `permissions.json` does not read: which rules apply. Nil when it reads.
+    public var fileWarning: String? {
+        let now = fileSource()
+        guard let problem = now.problem else { return nil }
+        return "Warning: \(problem). "
+            + (now.rulesUnknown
+                ? "No app is opened and all tools are refused until the rules can be read. "
+                : "The rules it held before still apply; a later edit does not. ")
+            + AgentInstruction.waitForUser
     }
 
     /// Check whether a tool is allowed to execute.
     ///
     /// Logic:
-    /// 1. If skipPermissions is true, all tools are allowed.
+    /// 1. Unknown rules refuse every tool. Otherwise skipPermissions allows all tools.
     /// 2. If the tool is in the deny list, it is denied (deny overrides allow),
     ///    read-only tools included: an owner can switch off a tool that only reads.
     /// 3. Only non-sensitive reads are allowed without a grant.
@@ -212,6 +241,9 @@ public struct PermissionPolicy: Sendable {
     public func checkTool(_ toolName: String) -> PermissionDecision {
         let name = toolName.lowercased()
 
+        if fileSource().rulesUnknown {
+            return .denied(reason: "Cannot read permissions. Refusing the call until the file is repaired.")
+        }
         if skipPermissions {
             return .allowed
         }
@@ -254,6 +286,9 @@ public struct PermissionPolicy: Sendable {
     /// Readonly tools and `--dangerously-skip-permissions` behave exactly as in
     /// `checkTool` — per-app rules only affect mutating tools.
     public func checkTool(_ toolName: String, forApp appName: String) -> PermissionDecision {
+        guard !fileSource().rulesUnknown else {
+            return .denied(reason: "Permissions unavailable. App overrides are disabled.")
+        }
         let baseline = checkTool(toolName)
         guard let rules = config?.perApp?[caseInsensitive: appName] else { return baseline }
         let name = toolName.lowercased()
@@ -290,9 +325,15 @@ public struct PermissionPolicy: Sendable {
 
     /// Check whether an app is allowed to be launched.
     public func checkAppLaunch(_ appName: String) -> PermissionDecision {
+        let now = fileSource()
+        if now.rulesUnknown, let problem = now.problem {
+            return .denied(reason:
+                "App '\(appName)' was not opened: \(problem). The apps it blocks are not known until it reads. "
+                + AgentInstruction.userDecides)
+        }
         // Compared as the launchers match names, so no spelling of a listed app
         // they would still open slips past the lists.
-        if let blockedApps = config?.blockedApps, AppNameKey.contains(blockedApps, appName) {
+        if let blockedApps = now.config?.blockedApps, AppNameKey.contains(blockedApps, appName) {
             return .denied(reason:
                 "App '\(appName)' is blocked by permissions config. " +
                 "Remove it from blockedApps in \(Self.configPath) to allow launching it. "
@@ -308,7 +349,7 @@ public struct PermissionPolicy: Sendable {
                 + AgentInstruction.userDecides)
         }
 
-        return .allowed
+        return checkAskedApp(appName, in: now.config)
     }
 
     /// Whether a tool should appear in tools/list output.
@@ -327,58 +368,53 @@ public struct PermissionPolicy: Sendable {
     }
 
     static func loadConfig(owner: String, project: String) -> PermissionConfig? {
-        func read(_ directory: String) throws -> PermissionConfig? {
-            let url = URL(fileURLWithPath: directory).appendingPathComponent("permissions.json")
-            do {
-                return try JSONDecoder().decode(PermissionConfig.self, from: Data(contentsOf: url))
-            } catch CocoaError.fileReadNoSuchFile {
-                return nil
+        let paths = [project, owner].map { $0 + "/permissions.json" }
+        let reading = PermissionFile(paths: { paths }).current()
+        if reading.problem != nil { fputs("Invalid permissions file. Refusing all MCP tools.\n", stderr) }
+        return reading.config
+    }
+
+    static func closedConfig(_ known: PermissionConfig?) -> PermissionConfig {
+        var closed = known ?? PermissionConfig()
+        closed.deny = Array(readonlyTools.union(mutatingTools))
+        closed.driving = DrivingRules(on: true, allowedApps: [])
+        closed.confirmElements = (closed.confirmElements ?? []) + ["/.*/"]
+        return closed
+    }
+
+    static func restricting(_ global: PermissionConfig?, with local: PermissionConfig) -> PermissionConfig {
+        var result = global ?? PermissionConfig()
+        var denied = (result.deny ?? []) + (local.deny ?? [])
+        if let allow = local.allow?.map({ $0.lowercased() }), !allow.contains("*") {
+            denied += mutatingTools.subtracting(allow)
+        }
+        result.deny = denied
+        result.blockedApps = (result.blockedApps ?? []) + (local.blockedApps ?? [])
+        result.askApps = (result.askApps ?? []) + (local.askApps ?? [])
+        result.skipElements = (result.skipElements ?? []) + (local.skipElements ?? [])
+        result.confirmElements = (result.confirmElements ?? []) + (local.confirmElements ?? [])
+        var rules = result.perApp ?? [:]
+        for (app, restrictions) in local.perApp ?? [:] {
+            guard let denied = restrictions.deny, !denied.isEmpty else { continue }
+            let keys = rules.keys.filter { $0.lowercased() == app.lowercased() }
+            for key in keys.isEmpty ? [app] : Array(keys) {
+                var rule = rules[key] ?? AppToolRules()
+                rule.deny = (rule.deny ?? []) + denied
+                rules[key] = rule
             }
         }
-        var global: PermissionConfig?
-        do {
-            global = try read(owner)
-            guard owner != project, let local = try read(project) else { return global }
-            var result = global ?? PermissionConfig()
-            var denied = (result.deny ?? []) + (local.deny ?? [])
-            if let allow = local.allow?.map({ $0.lowercased() }), !allow.contains("*") {
-                denied += mutatingTools.subtracting(allow)
-            }
-            result.deny = denied
-            result.blockedApps = (result.blockedApps ?? []) + (local.blockedApps ?? [])
-            result.skipElements = (result.skipElements ?? []) + (local.skipElements ?? [])
-            result.confirmElements = (result.confirmElements ?? []) + (local.confirmElements ?? [])
-            var rules = result.perApp ?? [:]
-            for (app, restrictions) in local.perApp ?? [:] {
-                guard let denied = restrictions.deny, !denied.isEmpty else { continue }
-                let keys = rules.keys.filter { $0.lowercased() == app.lowercased() }
-                for key in keys.isEmpty ? [app] : Array(keys) {
-                    var rule = rules[key] ?? AppToolRules()
-                    rule.deny = (rule.deny ?? []) + denied
-                    rules[key] = rule
+        result.perApp = rules
+        if let driving = local.driving, driving.on {
+            if let ownerRules = result.driving, ownerRules.on {
+                let allowed = (ownerRules.allowedApps ?? []).filter {
+                    AppNameKey.contains(driving.allowedApps ?? [], $0)
                 }
+                result.driving = DrivingRules(on: true, allowedApps: allowed)
+            } else {
+                result.driving = driving
             }
-            result.perApp = rules
-            if let driving = local.driving, driving.on {
-                if let ownerRules = result.driving, ownerRules.on {
-                    let allowed = (ownerRules.allowedApps ?? []).filter {
-                        AppNameKey.contains(driving.allowedApps ?? [], $0)
-                    }
-                    result.driving = DrivingRules(on: true, allowedApps: allowed)
-                } else {
-                    result.driving = driving
-                }
-            }
-            return result
-        } catch {
-            fputs("Invalid permissions file. Refusing all MCP tools.\n", stderr)
-            // Live driving and replay checks read these fields independently of startup grants.
-            var closed = global ?? PermissionConfig()
-            closed.deny = Array(readonlyTools.union(mutatingTools))
-            closed.driving = DrivingRules(on: true, allowedApps: [])
-            closed.confirmElements = (closed.confirmElements ?? []) + ["/.*/"]
-            return closed
         }
+        return result
     }
 
     /// Returns the skill directories in resolution order (project-local first, then global).

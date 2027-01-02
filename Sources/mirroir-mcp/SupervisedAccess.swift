@@ -37,12 +37,15 @@ enum SupervisedAccess {
               let details = String(data: data, encoding: .utf8),
               !details.unicodeScalars.contains(where: { $0.properties.generalCategory == .format })
         else { return nil }
-        return "In this Mac’s iPhone Mirroring window, verify that only \(app) is visible or being opened. "
+        let caution = tool == "swipe" ? "Swipes can reach a background window. Keep the full mirror visible. " : ""
+        return caution + "In this Mac’s iPhone Mirroring window, verify that only \(app) is visible or being opened. "
             + "Refuse if uncertain.\nRequest: \(tool)\nArguments: \(details)"
     }
 
     static func approve(app: String, tool: String, arguments: [String: JSONValue]) -> Bool {
-        guard let prompt = review(app: app, tool: tool, arguments: arguments) else { return false }
+        guard let prompt = review(app: app, tool: tool, arguments: arguments),
+              let question = OpenQuestion.open() else { return false }
+        defer { withExtendedLifetime(question) {} }
         var response: CFOptionFlags = 0
         let result = CFUserNotificationDisplayAlert(
             30, CFOptionFlags(kCFUserNotificationCautionAlertLevel), nil, nil, nil,

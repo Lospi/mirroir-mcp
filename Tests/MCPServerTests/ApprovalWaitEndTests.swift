@@ -69,13 +69,32 @@ final class ApprovalWaitEndTests: XCTestCase {
 
     // MARK: - The time limit behind an approval
 
+    func testRequestDuringTimerSetupIsListedOnceAfterWaiting() throws {
+        let request = try ApprovalDeskHarness.request()
+        let started = ApprovalSocketServer(path: ApprovalSocket.path(in: directory), owner: desk.owner,
+                                           after: { [timer, desk] delay, fire in
+            timer.schedule(delay, fire)
+            _ = desk.browser.open(request, peer: ApprovalDeskHarness.peer)
+        })
+        try started.start()
+        server = started
+        let channel = try waitingChannel()
+        defer { channel.close() }
+        XCTAssertEqual(timer.scheduled, 1)
+        let listed = desk.owner.pending()
+        XCTAssertEqual(listed.count, 1)
+        try channel.send(.refuseAll)
+        XCTAssertEqual(try channel.receive(), .pending(listed))
+        XCTAssertEqual(try channel.receive(), .refused(count: 1))
+        XCTAssertNil(try channel.receive())
+    }
+
     func testAnApprovalJustBeforeTheTimeLimitIsToldAndTheTimeLimitIsNot() throws {
         try start()
         for round in 1...50 {
             let channel = try waitingChannel()
-            // The server sends .waiting before it lists existing requests. Its timer
-            // is armed after that list, so this request can only arrive as a push.
-            XCTAssertTrue(waitUntil { self.timer.scheduled == 1 }, "round \(round): wait timer was not armed")
+            // Receiving .waiting guarantees the timer is armed. Submit immediately.
+            XCTAssertEqual(timer.scheduled, 1, "round \(round): wait timer was not armed")
             let handle = try harness.open()
             XCTAssertEqual(try channel.receive(), .pending(desk.owner.pending()))
             XCTAssertEqual(desk.browser.submit(handle: handle, typed: try harness.code(of: handle)), .answered)

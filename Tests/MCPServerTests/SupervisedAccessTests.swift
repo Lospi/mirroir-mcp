@@ -29,6 +29,7 @@ final class SupervisedAccessTests: XCTestCase {
         XCTAssertNil(review("Maps", "describe_screen", ["scroll": .bool(true)]))
         XCTAssertNotNil(review("Maps", "launch_app", ["name": .string("Maps")]))
         XCTAssertNotNil(review("Maps", "screenshot", [:]))
+        XCTAssertTrue(review("Maps", "swipe", [:])?.contains("background window") == true)
     }
 
     func testSupervisedRegistryPinsAppleMirroringAndLocalOCR() throws {

@@ -38,8 +38,8 @@ final class ApprovalSocketServer: @unchecked Sendable {
         var ended = false
         /// The wait this connection holds, once it sent its first line.
         var waiter: ApprovalDesk.WaiterID?
-        /// False once its owner typed `no`: the list it emptied is not pushed to it.
-        var listing = true
+        /// Push changes only between the initial list and the end of the wait.
+        var listing = false
 
         init(descriptor: Int32) {
             self.descriptor = descriptor
@@ -208,13 +208,6 @@ final class ApprovalSocketServer: @unchecked Sendable {
         // The wait itself has no read timeout: its own time limit ends it.
         Self.setTimeout(SO_RCVTIMEO, on: connection.descriptor, seconds: 0)
         let seconds = TimingConstants.oauthApprovalWaitSeconds
-        connection.send(.waiting(seconds: seconds))
-        // Requests stored before the wait began are listed now. Read on the push
-        // queue, so a change pushed after this list is newer than it.
-        pushes.sync { [owner] in
-            let listed = owner.pending()
-            if !listed.isEmpty { connection.send(.pending(listed)) }
-        }
         after(TimeInterval(seconds)) { [owner, pushes] in
             // As for `no`: the list the time limit empties is not pushed, and
             // its answer goes through the push queue, behind an approval a
@@ -226,6 +219,18 @@ final class ApprovalSocketServer: @unchecked Sendable {
                 connection.send(.timeLimit)
                 connection.end()
             }
+        }
+        // Requests stored before the wait began are listed now. Read on the push
+        // queue, so a change pushed after this list is newer than it, and before
+        // the owner is told the wait began: a request made after that is told
+        // once, by its own push.
+        pushes.sync { [owner] in
+            // Changes during timer setup are already in this snapshot. Keep the
+            // waiter registered throughout setup so approvals still reach it.
+            connection.lock.withLock { connection.listing = true }
+            let listed = owner.pending()
+            connection.send(.waiting(seconds: seconds))
+            if !listed.isEmpty { connection.send(.pending(listed)) }
         }
         // What may follow: any number of one-request refusals, each answered by
         // the list `changed` pushes, then `no`. An approval comes from a

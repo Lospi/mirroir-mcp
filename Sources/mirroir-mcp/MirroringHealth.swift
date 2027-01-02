@@ -104,7 +104,7 @@ enum MirroringHealth {
     /// state, capture, text recognition, the input grants, the keyboard
     /// layouts and any update notice, under a one-line summary.
     static func checkHealth(
-        ctx: TargetContext,
+        ctx: TargetContext, allowCapture: Bool,
         updateNotice: () -> String?,
         inputGrants: () -> [DoctorCheck],
         makeTextRecognizer: () -> any TextRecognizing
@@ -121,23 +121,28 @@ enum MirroringHealth {
             allOk = false
         }
 
-        // 2. Window state
-        let window = MirroringStateReading.read(bridge).healthLine(name: ctx.name)
-        checks.append(window.line)
-        if !window.ok { allOk = false }
+        // Window state and sessionBlock can also inspect live frames via OCR.
+        if allowCapture {
+            // 2. Window state
+            let window = MirroringStateReading.read(bridge).healthLine(name: ctx.name)
+            checks.append(window.line)
+            if !window.ok { allOk = false }
 
-        // 3. Screen capture (with latency measurement)
-        let captureStart = DispatchTime.now()
-        let screenshot = ctx.capture.captureBase64()
-        let captureMs = Int(
-            (DispatchTime.now().uptimeNanoseconds - captureStart.uptimeNanoseconds)
-            / 1_000_000)
-        checks.append(CaptureHealthLine.line(
-            captureMs: captureMs, captured: screenshot != nil,
-            miss: screenshot == nil ? CaptureStats.shared.lastMiss() : nil,
-            screenRecordingGranted: CaptureHealthLine.screenRecordingGranted(),
-            grantee: HostApp.current))
-        if screenshot == nil { allOk = false }
+            // 3. Screen capture (with latency measurement)
+            let captureStart = DispatchTime.now()
+            let screenshot = ctx.capture.captureBase64()
+            let captureMs = Int(
+                (DispatchTime.now().uptimeNanoseconds - captureStart.uptimeNanoseconds)
+                / 1_000_000)
+            checks.append(CaptureHealthLine.line(
+                captureMs: captureMs, captured: screenshot != nil,
+                miss: screenshot == nil ? CaptureStats.shared.lastMiss() : nil,
+                screenRecordingGranted: CaptureHealthLine.screenRecordingGranted(),
+                grantee: HostApp.current))
+            if screenshot == nil { allOk = false }
+        } else {
+            checks.append("[WARN] Window state and screen capture skipped (requires screenshot permission)")
+        }
 
         // 4. Text recognition, against known text rather than the
         // screen — a blank screen and a dead engine both read as zero
@@ -176,14 +181,21 @@ enum MirroringHealth {
             checks.append("[WARN] \(notice)")
         }
 
-        let summary = allOk ? "All checks passed" : "Issues detected"
+        let success = allowCapture ? "All checks passed" : "Basic checks passed (screen not tested)"
+        let summary = allOk ? success : "Issues detected"
         return "\(summary)\n\n" + checks.joined(separator: "\n")
     }
 
     /// The `status` report for `ctx`: the window state, then the owner's
     /// pause, the text recognizer's warm-up and any update notice.
-    static func status(ctx: TargetContext, updateNotice: () -> String?) -> String {
-        let mirroringStatus = MirroringStateReading.read(ctx.bridge).statusLine(name: ctx.name)
+    static func status(ctx: TargetContext, allowCapture: Bool, updateNotice: () -> String?) -> String {
+        let mirroringStatus: String
+        if allowCapture {
+            mirroringStatus = MirroringStateReading.read(ctx.bridge).statusLine(name: ctx.name)
+        } else {
+            let state = ctx.bridge.findProcess() == nil ? "not running" : "running"
+            mirroringStatus = "'\(ctx.name)' process is \(state). Window state requires screenshot permission."
+        }
         let notes = [OwnerPause.current().map(OwnerPause.statusLine),
                      TextRecognitionWarmUp.shared.statusLine()
                         ?? fallbackStatusLine(gate: .shared, report: .shared),

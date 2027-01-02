@@ -65,10 +65,14 @@ extension MirroirMCP {
                     return .error("Missing required parameter: name (string)")
                 }
 
-                let appDecision = policy.checkAppLaunch(appName)
-                DebugLog.log("permission", "checkAppLaunch(\(appName))=\(appDecision)")
-                if case .denied(let reason) = appDecision {
-                    return .error(reason)
+                // The launch_app step's check, which a call forwarded to another
+                // Mac passes too (`ForwardedCallCheck`).
+                let step = SkillStep.launch(appName: appName)
+                let denial = AskedLaunch.refusal(for: [step], policy: policy)
+                    ?? InlineStepRunner.denial(for: step, policy: policy)
+                DebugLog.log("permission", "launch_app(\(appName))=\(denial == nil ? "allowed" : "denied")")
+                if let denial {
+                    return .error(denial)
                 }
 
                 if let error = input.launchApp(name: appName) {
@@ -88,7 +92,7 @@ extension MirroirMCP {
                 Open a URL in Safari on the mirrored iPhone. \
                 Launches Safari, selects the address bar, types the URL, \
                 and navigates to it. Works with any URL including http, https, \
-                and deep links; while blockedApps or driving mode is set, only http and https.
+                and deep links; while blockedApps, askApps or driving mode is set, only http and https.
                 """,
             inputSchema: [
                 "type": .string("object"),
@@ -111,11 +115,8 @@ extension MirroirMCP {
                 guard let url = args["url"]?.asString() else {
                     return .error("Missing required parameter: url (string)")
                 }
-                if case .denied(let reason) = policy.checkAppLaunch(InputSimulation.openURLAppName) {
-                    return .error(reason)
-                }
-                if case .denied(let reason) = policy.checkURLOpen(url) {
-                    return .error(reason)
+                if let denial = InlineStepRunner.denial(for: .openURL(url: url), policy: policy) {
+                    return .error(denial)
                 }
 
                 if let error = input.openURL(url) {
@@ -218,7 +219,14 @@ extension MirroirMCP {
                 case .resolved(let resolved): ctx = resolved
                 case .refused(let refusal): return refusal
                 }
-                if let error = MirroringMenuCommand.spotlight.press(bridge: ctx.bridge, input: ctx.input) {
+                guard policy.checkTool("describe_screen") == .allowed else {
+                    if let error = MirroringMenuCommand.spotlight.press(bridge: ctx.bridge, input: ctx.input) {
+                        return .error(error)
+                    }
+                    return .text("Sent Spotlight command. Screen verification requires describe_screen.")
+                }
+                if let error = MirroringMenuCommand.openSpotlight(
+                    bridge: ctx.bridge, input: ctx.input, describer: ctx.ocrDescriber) {
                     return .error(error)
                 }
                 return .text("Opened Spotlight search")

@@ -56,6 +56,32 @@ final class WindowDeliveryTests: XCTestCase {
         XCTAssertEqual(poster.pauses, [CGEventInput.clickHoldUs])
     }
 
+    /// A held touch gives the front back to the user's app, and the mirror then
+    /// drops clicks until it is told it is active: each gesture says so first.
+    func testEveryWindowClickFollowsAFocusRecord() {
+        let gestures: [(String, (InputSimulation) -> String?)] = [
+            ("tap", { $0.tap(x: 10, y: 20, cursorMode: nil) }),
+            ("doubleTap", { $0.doubleTap(x: 10, y: 20, cursorMode: nil) }),
+            ("longPress", { $0.longPress(x: 10, y: 20, durationMs: 800, cursorMode: nil) }),
+            ("escapeClick", { $0.escapeClick()(CGPoint(x: 110, y: 70)); return nil }),
+        ]
+        for (name, gesture) in gestures {
+            let poster = RecordingWindowPoster()
+            XCTAssertNil(gesture(makeInput(poster: poster)), name)
+            XCTAssertEqual(poster.keyFocusWindows, [windowID], name)
+            XCTAssertEqual(poster.buttonsBeforeFocus, [0], "\(name): before the click")
+            XCTAssertFalse(poster.buttons.isEmpty, name)
+        }
+    }
+
+    func testATapWithoutItsFocusRecordIsNotPosted() {
+        let poster = RecordingWindowPoster()
+        poster.focusSucceeds = false
+        XCTAssertEqual(makeInput(poster: poster).tap(x: 10, y: 20, cursorMode: nil),
+                       "Could not give 'iphone' input focus. No input was sent.")
+        XCTAssertTrue(poster.buttons.isEmpty)
+    }
+
     /// The hold is the `clickHoldUs` setting, whose default is the 50 ms taps are measured with.
     func testATapHoldsForTheClickHoldSetting() {
         XCTAssertEqual(CGEventInput.clickHoldUs, EnvConfig.clickHoldUs)
@@ -126,20 +152,48 @@ final class WindowDeliveryTests: XCTestCase {
         MacFront(ownerPID: { owner }, bringForward: { _ in }, pointer: { nil }, movePointer: { _ in })
     }
 
-    func testASwipeTakesTheWindowPathOnlyWhenTheTargetIsTheFrontApp() {
+    func testABackgroundSwipeUsesWindowScrollWithoutActivatingTheTarget() {
+        let poster = RecordingWindowPoster()
+        let bridge = StubBridge()
+        bridge.processRunning = false
+        bridge.frontmost = false
+        bridge.windowInfo = WindowInfo(windowID: windowID, position: CGPoint(x: 100, y: 50),
+                                       size: CGSize(width: 410, height: 898), pid: 99_999)
+        let input = InputSimulation(bridge: bridge, keyboardLayouts: .usQWERTY,
+                                    keyPoster: RecordingKeyPoster(), windowPoster: poster,
+                                    macFront: MacFront(ownerPID: { 100 },
+                                                       bringForward: { _ in XCTFail("Unexpected activation") },
+                                                       pointer: { .zero },
+                                                       movePointer: { _ in XCTFail("Unexpected pointer move") }))
+        XCTAssertNil(input.swipe(fromX: 200, fromY: 600, toX: 200, toY: 200,
+                                 durationMs: 300, cursorMode: nil))
+        XCTAssertEqual(poster.keyFocusWindows, [windowID], "one focus record for the gesture")
+        XCTAssertEqual(poster.positionedPoints, [CGPoint(x: 200, y: 400)], "virtual pointer parked at midpoint")
+        XCTAssertFalse(poster.stampedPoints.isEmpty)
+        XCTAssertEqual(Set(poster.stampedPoints.map(\.x)), [200])
+        XCTAssertEqual(Set(poster.stampedPoints.map(\.y)), [400], "every event at the midpoint")
+    }
+
+    func testAPointerPositionRecordThatIsNotPostedSendsNoSwipe() {
+        let poster = RecordingWindowPoster()
+        poster.positionSucceeds = false
+        let error = makeInput(poster: poster).swipe(fromX: 200, fromY: 600, toX: 200, toY: 200,
+                                                    durationMs: 300, cursorMode: nil)
+        XCTAssertEqual(error, "Could not position 'iphone' pointer. No swipe was sent.")
+        XCTAssertEqual(poster.keyFocusWindows, [windowID])
+        XCTAssertEqual(poster.positionedPoints, [CGPoint(x: 200, y: 400)])
+        XCTAssertTrue(poster.stampedPoints.isEmpty)
+    }
+
+    func testSwipesByWindowAllowsBackgroundWhenStampingIsAvailable() {
         XCTAssertTrue(InputSimulation.swipesByWindow(canStamp: true, hidOnly: false,
-                                                     frontOwner: windowPID, windowOwner: windowPID))
+                                                     windowOwner: windowPID))
         XCTAssertFalse(InputSimulation.swipesByWindow(canStamp: true, hidOnly: false,
-                                                      frontOwner: 100, windowOwner: windowPID),
-                       "behind a browser showing the viewer, the swipe goes through HID")
-        XCTAssertFalse(InputSimulation.swipesByWindow(canStamp: true, hidOnly: false,
-                                                      frontOwner: nil, windowOwner: windowPID))
-        XCTAssertFalse(InputSimulation.swipesByWindow(canStamp: true, hidOnly: false,
-                                                      frontOwner: windowPID, windowOwner: nil))
+                                                      windowOwner: nil))
         XCTAssertFalse(InputSimulation.swipesByWindow(canStamp: true, hidOnly: true,
-                                                      frontOwner: windowPID, windowOwner: windowPID))
+                                                      windowOwner: windowPID))
         XCTAssertFalse(InputSimulation.swipesByWindow(canStamp: false, hidOnly: false,
-                                                      frontOwner: windowPID, windowOwner: windowPID))
+                                                      windowOwner: windowPID))
     }
 
     func testWithoutEventStampingASwipeNeedsTheFront() {

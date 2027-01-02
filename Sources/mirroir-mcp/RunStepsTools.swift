@@ -86,13 +86,19 @@ extension MirroirMCP {
                 if let task, let refusal = TaskDraft.refusal(of: task) {
                     return .error("\(refusal). Nothing was run.")
                 }
+                // Asked only when every step reads: a list that cannot run is no reason to ask.
+                if case .success(let steps) = InlineStepRunner.prepare(raw, policy: policy.assumingOwnerAllows()),
+                   let refusal = AskedLaunch.refusal(for: steps, policy: policy) {
+                    return .error(refusal + " Nothing was run.")
+                }
                 switch InlineStepRunner.prepare(raw, policy: policy) {
                 case .failure(let refusal):
                     return .error(refusal.message)
                 case .success(let steps):
                     let executor = InlineStepRunner.executor(for: ctx, registry: registry, call: context.call)
                     let report = InlineStepRunner.run(steps, executor: executor, policy: policy)
-                    let text = task.map { report.text + "\n\n" + drafts.note(task: $0, report: report, steps: steps) }
+                    let text = task.map { report.text + "\n\n" + drafts.note(
+                        task: $0, report: report, steps: steps, caller: ToolCaller.of(context.call)) }
                         ?? report.text
                     return report.failed ? .error(text) : .text(text)
                 }
