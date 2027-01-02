@@ -38,8 +38,8 @@ final class ApprovalSocketServer: @unchecked Sendable {
         var ended = false
         /// The wait this connection holds, once it sent its first line.
         var waiter: ApprovalDesk.WaiterID?
-        /// False once its owner typed `no`: the list it emptied is not pushed to it.
-        var listing = true
+        /// Push changes only between the initial list and the end of the wait.
+        var listing = false
 
         init(descriptor: Int32) {
             self.descriptor = descriptor
@@ -225,6 +225,9 @@ final class ApprovalSocketServer: @unchecked Sendable {
         // the owner is told the wait began: a request made after that is told
         // once, by its own push.
         pushes.sync { [owner] in
+            // Changes during timer setup are already in this snapshot. Keep the
+            // waiter registered throughout setup so approvals still reach it.
+            connection.lock.withLock { connection.listing = true }
             let listed = owner.pending()
             connection.send(.waiting(seconds: seconds))
             if !listed.isEmpty { connection.send(.pending(listed)) }
